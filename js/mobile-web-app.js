@@ -6776,7 +6776,7 @@
                     <p id="salon-minimum" class="font-bold"></p>
                     <p>Atención presencial. El cliente comprará los materiales adicionales que apruebe en tienda. La duración y el costo de los productos son estimados. Una vez realizada la actividad, no hay devoluciones voluntarias del servicio, sin afectar los derechos que correspondan por ley.</p>
                     <p>${h(policy.arrival)}</p>
-                    <p>${h(policy.refunds)}</p>
+                    ${policy.refunds ? `<p>${h(policy.refunds)}</p>` : ''}
                     <label class="flex items-start gap-2"><input id="salon-consent" type="checkbox"> El cliente aceptó estas condiciones.</label>
                 </div>`,
                 didOpen: popup => {
