@@ -225,10 +225,13 @@ async function bridgeRead(supabase: ReturnType<typeof createClient>, body: Recor
       .select("id,nombre_completo,idProveedor,idMarca,Marca,idCategoria,Habilitado")
       .order("nombre_completo").limit(10000);
     const ids = filterProvider();
-    const id = filterInt("id");
+    const listedIds = asText(query.id).startsWith("in.") ? filterIds("id") : null;
+    const id = listedIds ? null : filterInt("id");
     const sellerId = filterInt("idVendedor");
     if (ids) request = request.in("idProveedor", ids);
+    if (listedIds) request = request.in("id", listedIds);
     if (id) request = request.eq("id", id);
+    if (query.Habilitado === "eq.true") request = request.eq("Habilitado", true);
     if (sellerId) request = request.eq("idVendedor", sellerId);
   } else if (table === tableSchedule) {
     const from = validDateKey(asText(query.fecha).replace(/^gte\./, ""));
@@ -237,6 +240,7 @@ async function bridgeRead(supabase: ReturnType<typeof createClient>, body: Recor
       return jsonResponse({ error: "Rango de fechas inválido" }, 400);
     }
     const ids = filterIds("impulsadora_id");
+    const shiftIds = filterIds("id");
     const limit = Number(query.limit || 1000);
     const offset = Number(query.offset || 0);
     if (!Number.isInteger(limit) || limit < 1 || limit > 1000 || !Number.isInteger(offset) || offset < 0 || offset > 20000) {
@@ -247,6 +251,7 @@ async function bridgeRead(supabase: ReturnType<typeof createClient>, body: Recor
       .gte("fecha", from).lte("fecha", to)
       .order("fecha").order("id").range(offset, offset + limit - 1);
     if (ids) request = request.in("impulsadora_id", ids);
+    if (shiftIds) request = request.in("id", shiftIds);
   } else {
     return jsonResponse({ error: "Tabla no autorizada" }, 400);
   }

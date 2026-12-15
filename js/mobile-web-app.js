@@ -65,6 +65,7 @@
                 ['messages', 'mensajes.html', 'inbox', 'Buzón'],
                 ['planner', 'index.html', 'space_dashboard', 'Planificar'],
                 ['pickups', 'retiros.html', 'qr_code_scanner', 'Retiros'],
+                ...(layoutMode === 'desktop' ? [['activations', 'activaciones.html', 'event_available', 'Activaciones']] : []),
                 ['nav', 'navegacion.html', 'apps', 'Navegación']
             ];
         }
@@ -88,6 +89,7 @@
         ];
         if (layoutMode === 'desktop') items.splice(-1, 0,
             ['pickups', 'retiros.html', 'qr_code_scanner', 'Retiros'],
+            ['activations', 'activaciones.html', 'event_available', 'Activaciones'],
             ['sales', 'ventas.html', 'point_of_sale', 'Ventas'],
             ['vendors', 'proveedores-web.html', 'link', 'Proveedores web']);
         return items;
@@ -6593,6 +6595,206 @@
         }
     }
 
+    class SalonActivationsView extends BaseView {
+        constructor() {
+            super('activations');
+            const params = new URLSearchParams(window.location.search);
+            this.day = /^\d{4}-\d{2}-\d{2}$/.test(params.get('fecha') || '') ? params.get('fecha') : dateKey(new Date());
+            this.data = null;
+            this.error = '';
+            this.requestId = 0;
+        }
+
+        async api(payload) {
+            const { data, error } = await db.auth.getSession();
+            if (error || !data?.session?.access_token) throw new Error('Vuelve a iniciar sesión en Horarios.');
+            const local = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+            const base = local ? window.location.origin : 'https://elpeluquero.ec';
+            const response = await fetch(`${base}/api/horarios/activations?fecha=${encodeURIComponent(this.day)}`, {
+                method: payload ? 'POST' : 'GET',
+                headers: { Authorization: `Bearer ${data.session.access_token}`, ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+                ...(payload ? { body: JSON.stringify(payload) } : {}),
+                cache: 'no-store'
+            });
+            const result = await response.json();
+            if (!response.ok || !result.success) throw new Error(result.error || 'No se pudo actualizar la agenda.');
+            return result.data;
+        }
+
+        async load() {
+            const id = ++this.requestId;
+            try {
+                const data = await this.api();
+                if (id === this.requestId) { this.data = data; this.error = ''; }
+            } catch (error) {
+                if (id === this.requestId) { this.error = error.message; this.data = null; }
+            }
+        }
+
+        async selectDay(value) {
+            if (!value || value === this.day) return;
+            this.day = value;
+            this.data = null;
+            this.renderLoading();
+            await this.load();
+            this.render();
+        }
+
+        render() {
+            const data = this.data;
+            const dateInput = `<label class="grid gap-1 text-sm font-bold">Fecha<input type="date" value="${h(this.day)}"
+              onchange="mobileApp.selectDay(this.value)" class="rounded-xl border border-slate-200 px-3 py-2"></label>`;
+            const body = this.error ? `<p role="alert" class="app-card p-4 text-red-800">${h(this.error)}</p>`
+                : data ? this.renderAgenda(data) : '<p role="status" class="app-card p-4">Cargando agenda…</p>';
+            shell('activations', 'Activaciones', 'Agenda de servicios capilares por punto de venta',
+                iconButton('refresh', 'mobileApp.reload()', 'Actualizar'),
+                `<div class="grid gap-4"><section class="app-card flex flex-wrap items-end gap-3 p-4">${dateInput}
+                  ${data?.canConfigure ? '<button type="button" onclick="mobileApp.configure()" class="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white">Programar actividad</button>' : ''}
+                </section>${body}</div>`);
+        }
+
+        renderAgenda(data) {
+            const clock = new Intl.DateTimeFormat('es-EC', { hour: '2-digit', minute: '2-digit', timeZone: 'America/Guayaquil' });
+            const labels = { HELD: 'Pendiente de pago', CONFIRMED: 'Pagado · Confirmado', IN_STORE: 'Reservado en tienda',
+                ATTENDED: 'Atendido', NEEDS_SLOT: 'Requiere otro horario', INELIGIBLE: 'Compra fuera de la promoción' };
+            if (!data.assignments.length) return '<p class="app-card p-4 text-slate-600">Ese día todavía no hay actividades programadas.</p>';
+            return data.assignments.map(assignment => {
+                const service = data.services.find(item => item.key === assignment.serviceKey);
+                const slots = assignment.slots.map(slot => {
+                    const records = slot.bookings.map(booking => {
+                        const reference = booking.orderNumber ? `Pedido #${booking.orderNumber}` : 'Reserva de tienda';
+                        const tone = booking.selectedTone == null ? '' : ` · Tono ${booking.selectedTone} (actual ${booking.currentTone})`;
+                        const items = [];
+                        if (['IN_STORE', 'CONFIRMED'].includes(booking.status)) items.push(['ATTENDED', 'Marcar atendido']);
+                        if (booking.status === 'IN_STORE') items.push(['CANCELLED', 'Cancelar reserva']);
+                        return `<div class="grid gap-1 rounded-lg bg-white p-2 text-sm">
+                            <strong>${h(booking.name || 'Cliente')}</strong>
+                            <span>${h(reference)} · ${h(labels[booking.status] || booking.status)}${h(tone)}</span>
+                            ${booking.phone ? `<span>${h(booking.phone)}</span>` : ''}
+                            <div class="flex flex-wrap gap-3">
+                              ${items.map(([status, text]) => `<button type="button" class="text-sm font-bold text-rose-700 underline"
+                                onclick='mobileApp.setBookingStatus(${h(JSON.stringify(booking.id))}, ${h(JSON.stringify(status))})'>${text}</button>`).join('')}
+                            </div>
+                        </div>`;
+                    }).join('');
+                    const unavailable = slot.bookings.some(booking => ['HELD', 'CONFIRMED', 'IN_STORE', 'ATTENDED'].includes(booking.status));
+                    return `<div class="space-y-2 rounded-xl bg-slate-50 p-3">
+                      <div class="flex flex-wrap items-center justify-between gap-2"><strong class="text-sm">${clock.format(new Date(slot.startsAt))}–${clock.format(new Date(slot.endsAt))}</strong>
+                      ${slot.open && !unavailable ? `<button type="button" class="rounded-lg bg-rose-100 px-3 py-1.5 text-sm font-bold text-rose-800"
+                        onclick='mobileApp.book(${h(JSON.stringify(slot.id))}, ${h(JSON.stringify(assignment.serviceKey))})'>Reservar turno</button>` : ''}
+                      </div>${records}</div>`;
+                }).join('');
+                return `<section class="app-card space-y-3 p-4">
+                    <div class="flex flex-wrap items-start justify-between gap-3"><div>
+                      <h2 class="font-black">${h(service?.name || assignment.serviceKey)}</h2>
+                      <p class="text-sm text-slate-600">${h(assignment.person)} · ${h(assignment.location)}</p>
+                    </div>
+                    ${data.canConfigure && assignment.shiftAvailable ? `<button type="button" class="text-sm font-bold text-rose-700 underline" onclick="mobileApp.configure(${Number(assignment.id)})">Editar horario</button>` : ''}
+                    </div>
+                    ${!assignment.shiftAvailable ? '<p class="text-sm font-semibold text-amber-800">Cambió la asignación de Horarios. Revisa las reservas y contacta a los clientes afectados.</p>' : ''}
+                    <div class="grid gap-2 md:grid-cols-2 xl:grid-cols-3">${slots}</div>
+                </section>`;
+            }).join('');
+        }
+
+        async configure(shiftId) {
+            const data = this.data;
+            if (!data?.canConfigure || !data.available.length) {
+                await Swal.fire('Sin asignaciones disponibles', 'Primero asigna una impulsadora activa al punto de venta para esa fecha.', 'info');
+                return;
+            }
+            const previous = data.assignments.find(item => item.id === shiftId);
+            const select = 'class="w-full rounded-lg border border-slate-200 px-3 py-2"';
+            const selected = (chosen, current) => chosen === current ? 'selected' : '';
+            const result = await Swal.fire({
+                title: 'Programar actividad',
+                html: `<div class="grid gap-3 text-left text-sm">
+                    <label>Impulsadora y punto de venta<select id="salon-shift" ${select}>
+                      <option value="">Selecciona la asignación</option>
+                      ${data.available.map(item => `<option value="${Number(item.id)}" ${selected(item.id, shiftId)}>${h(item.person)} · ${h(item.locationName)}</option>`).join('')}
+                    </select></label>
+                    <label>Actividad<select id="salon-service" ${select}>
+                      <option value="">Selecciona la actividad</option>
+                      ${data.services.map(item => `<option value="${h(item.key)}" ${selected(item.key, previous?.serviceKey)}>${h(item.name)}</option>`).join('')}
+                    </select></label>
+                    <label>Desde<input id="salon-from" type="time" value="${h(previous?.startTime || '10:00')}" ${select}></label>
+                    <label>Hasta<input id="salon-to" type="time" value="${h(previous?.endTime || '19:00')}" ${select}></label>
+                    <p class="text-slate-600">Las citas empiezan como máximo a las 17:00 y deben terminar dentro del horario disponible.</p>
+                </div>`,
+                showCancelButton: true, confirmButtonText: 'Guardar actividad', cancelButtonText: 'Cancelar', showLoaderOnConfirm: true,
+                allowOutsideClick: () => !Swal.isLoading(),
+                preConfirm: async () => {
+                    const field = id => Swal.getPopup().querySelector(id).value;
+                    try {
+                        return await this.api({ action: 'assign', shiftId: Number(field('#salon-shift')),
+                            day: this.day, key: field('#salon-service'), starts: field('#salon-from'), ends: field('#salon-to') });
+                    } catch (error) { Swal.showValidationMessage(error.message); }
+                }
+            });
+            if (result.isConfirmed) await this.reload();
+        }
+
+        async book(slotId, serviceKey) {
+            const needsTone = serviceKey !== 'hidratacion';
+            const tones = ['Negro', 'Castaño muy oscuro', 'Castaño oscuro', 'Castaño medio', 'Castaño claro',
+                'Rubio oscuro', 'Rubio medio', 'Rubio claro', 'Rubio muy claro', 'Rubio extra claro'];
+            const options = '<option value="">Selecciona tono</option>' + tones.map((tone, index) => `<option value="${index + 1}">${index + 1} · ${tone}</option>`).join('');
+            const input = 'class="block w-full rounded-lg border border-slate-200 px-3 py-2"';
+            const result = await Swal.fire({
+                title: 'Reservar turno en tienda',
+                html: `<div class="grid gap-3 text-left text-sm">
+                    <label>Nombre del cliente<input id="salon-name" maxlength="100" ${input}></label>
+                    <label>Teléfono<input id="salon-phone" type="tel" maxlength="20" ${input}></label>
+                    ${needsTone ? `<label>Tono actual<select id="salon-current" ${input}>${options}</select></label>
+                    <label>Tono a aplicar<select id="salon-tone" ${input}>${options}</select></label>
+                    <p>Sin decoloración. El tono seleccionado debe ser igual o de numeración menor al actual.</p>` : ''}
+                    <p>Atención presencial. El cliente comprará los materiales adicionales que apruebe en tienda. La duración y el costo de los productos son estimados. Una vez realizada la actividad, no hay devoluciones voluntarias del servicio, sin afectar los derechos que correspondan por ley.</p>
+                    <label class="flex items-start gap-2"><input id="salon-consent" type="checkbox"> El cliente aceptó estas condiciones.</label>
+                </div>`,
+                didOpen: popup => {
+                    if (!needsTone) return;
+                    const current = popup.querySelector('#salon-current');
+                    const desired = popup.querySelector('#salon-tone');
+                    const limit = () => {
+                        for (const option of desired.options) option.disabled = Number(option.value) > Number(current.value);
+                        if (Number(desired.value) > Number(current.value)) desired.value = '';
+                    };
+                    limit();
+                    current.addEventListener('change', limit);
+                },
+                showCancelButton: true, confirmButtonText: 'Reservar', cancelButtonText: 'Cancelar', showLoaderOnConfirm: true,
+                allowOutsideClick: () => !Swal.isLoading(),
+                preConfirm: async () => {
+                    const popup = Swal.getPopup();
+                    try {
+                        if (!popup.querySelector('#salon-consent').checked) throw new Error('Registra la aceptación del cliente.');
+                        return await this.api({ action: 'book', slotId,
+                            name: popup.querySelector('#salon-name').value, phone: popup.querySelector('#salon-phone').value,
+                            termsVersion: 'activaciones-capilares-1',
+                            ...(needsTone ? { currentTone: Number(popup.querySelector('#salon-current').value),
+                                selectedTone: Number(popup.querySelector('#salon-tone').value) } : {}),
+                        });
+                    } catch (error) { Swal.showValidationMessage(error.message); }
+                }
+            });
+            if (result.isConfirmed) await this.reload();
+        }
+
+        async setBookingStatus(id, status) {
+            const result = await Swal.fire({
+                title: status === 'CANCELLED' ? 'Cancelar turno' : 'Confirmar atención',
+                text: status === 'CANCELLED' ? 'El horario se libera para otra cita.' : 'Registra que el servicio fue realizado en el punto de venta.',
+                showCancelButton: true, confirmButtonText: 'Confirmar', cancelButtonText: 'Volver',
+                showLoaderOnConfirm: true, allowOutsideClick: () => !Swal.isLoading(),
+                preConfirm: async () => {
+                    try { return await this.api({ action: 'booking-status', id, status }); }
+                    catch (error) { Swal.showValidationMessage(error.message); }
+                }
+            });
+            if (result.isConfirmed) await this.reload();
+        }
+    }
+
     class ShippingGuidesView extends BaseView {
         constructor() {
             super('nav');
@@ -6622,6 +6824,7 @@
                 <a class="navigation-tile app-card" href="guias-envio.html"><span class="navigation-icon" style="background:rgba(14,159,143,.16);color:#0E9F8F"><span class="material-icons" aria-hidden="true">local_shipping</span></span><span class="flex-1 min-w-0"><strong class="app-list-title block">Crear Guías de Envío</strong><span class="app-list-subtitle block">Formulario, vista previa y descarga en PDF</span></span><span class="material-icons text-slate-400" aria-hidden="true">chevron_right</span></a>
                 ${this.session.isManager ? `<a class="navigation-tile app-card" href="retiros.html"><span class="navigation-icon" style="background:rgba(232,93,117,.16);color:#bc3452"><span class="material-icons">qr_code_scanner</span></span><span class="flex-1 min-w-0"><strong class="app-list-title block">Retiros</strong><span class="app-list-subtitle block">Verificar códigos y confirmar entregas</span></span><span class="pickup-nav-badge" data-pickup-badge hidden aria-hidden="true"></span><span class="material-icons text-slate-400">chevron_right</span></a>` : ''}
                 ${this.session.isStoreUser ? `<a class="navigation-tile app-card" href="personal.html"><span class="navigation-icon" style="background:rgba(14,159,143,.16);color:#0E9F8F"><span class="material-icons">work_outline</span></span><span class="flex-1 min-w-0"><strong class="app-list-title block">Interno</strong><span class="app-list-subtitle block">Horario del personal interno</span></span><span class="material-icons text-slate-400">chevron_right</span></a>` : ''}
+                ${this.session.isManager || this.session.isStoreUser ? '<a class="navigation-tile app-card" href="activaciones.html"><span class="navigation-icon"><span class="material-icons">event_available</span></span><span><strong class="app-list-title block">Activaciones</strong><span class="app-list-subtitle block">Agenda y reservas en tienda</span></span></a>' : ''}
                 <button class="navigation-tile app-card" onclick="mobileApp.openData()">
                     <span class="navigation-icon" style="background:rgba(232,93,117,.16);color:#E85D75"><span class="material-icons">dataset</span></span>
                     <span class="flex-1 min-w-0"><strong class="app-list-title block">Datos</strong><span class="app-list-subtitle block">Personal, tiendas, categorías e interno</span></span>
@@ -6671,7 +6874,7 @@
             window.location.href = 'index.html';
             return Promise.resolve(null);
         }
-        if (window.StaffPlanner.getRoleId() === 3 && !['store', 'messages', 'planner', 'internal', 'pickups', 'nav', 'shipping'].includes(view)) {
+        if (window.StaffPlanner.getRoleId() === 3 && !['store', 'messages', 'planner', 'internal', 'pickups', 'nav', 'shipping', 'activations'].includes(view)) {
             window.location.href = 'calendario-tienda.html';
             return Promise.resolve(null);
         }
@@ -6683,6 +6886,7 @@
             reports: ReportsView,
             sales: SalesView,
             pickups: PickupsView,
+            activations: SalonActivationsView,
             shipping: ShippingGuidesView,
             nav: NavigationView
         };
