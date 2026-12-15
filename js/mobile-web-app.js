@@ -6709,7 +6709,8 @@
                 return;
             }
             const previous = data.assignments.find(item => item.id === shiftId);
-            const enabled = previous ? (previous.serviceKeys || [previous.serviceKey]) : data.services.map(item => item.key);
+            const enabled = previous ? (previous.serviceKeys || [previous.serviceKey])
+                : data.services.filter(item => item.defaultForShift !== false).map(item => item.key);
             const select = 'class="w-full rounded-lg border border-slate-200 px-3 py-2"';
             const selected = (chosen, current) => chosen === current ? 'selected' : '';
             const result = await Swal.fire({
