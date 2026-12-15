@@ -6659,16 +6659,21 @@
                 ATTENDED: 'Atendido', NEEDS_SLOT: 'Requiere otro horario', INELIGIBLE: 'Compra fuera de la promoción' };
             if (!data.assignments.length) return '<p class="app-card p-4 text-slate-600">Ese día todavía no hay actividades programadas.</p>';
             return data.assignments.map(assignment => {
-                const service = data.services.find(item => item.key === assignment.serviceKey);
+                const keys = assignment.serviceKeys || [assignment.serviceKey];
+                const names = data.services.filter(service => keys.includes(service.key)).map(service => service.name);
                 const slots = assignment.slots.map(slot => {
                     const records = slot.bookings.map(booking => {
                         const reference = booking.orderNumber ? `Pedido #${booking.orderNumber}` : 'Reserva de tienda';
-                        const tone = booking.selectedTone == null ? '' : ` · Tono ${booking.selectedTone} (actual ${booking.currentTone})`;
+                        const tone = booking.selectedTone == null ? '' : ` · Tono deseado ${booking.selectedTone}`;
+                        const service = data.services.find(item => item.key === booking.serviceKey);
+                        const end = service && new Date(new Date(slot.startsAt).getTime() + service.durationMinutes * 60_000);
+                        const activity = service && end ? `${service.name} · Hasta ${clock.format(end)}` : '';
                         const items = [];
                         if (['IN_STORE', 'CONFIRMED'].includes(booking.status)) items.push(['ATTENDED', 'Marcar atendido']);
                         if (booking.status === 'IN_STORE') items.push(['CANCELLED', 'Cancelar reserva']);
                         return `<div class="grid gap-1 rounded-lg bg-white p-2 text-sm">
                             <strong>${h(booking.name || 'Cliente')}</strong>
+                            ${activity ? `<span>${h(activity)}</span>` : ''}
                             <span>${h(reference)} · ${h(labels[booking.status] || booking.status)}${h(tone)}</span>
                             ${booking.phone ? `<span>${h(booking.phone)}</span>` : ''}
                             <div class="flex flex-wrap gap-3">
@@ -6677,16 +6682,16 @@
                             </div>
                         </div>`;
                     }).join('');
-                    const unavailable = slot.bookings.some(booking => ['HELD', 'CONFIRMED', 'IN_STORE', 'ATTENDED'].includes(booking.status));
                     return `<div class="space-y-2 rounded-xl bg-slate-50 p-3">
-                      <div class="flex flex-wrap items-center justify-between gap-2"><strong class="text-sm">${clock.format(new Date(slot.startsAt))}–${clock.format(new Date(slot.endsAt))}</strong>
-                      ${slot.open && !unavailable ? `<button type="button" class="rounded-lg bg-rose-100 px-3 py-1.5 text-sm font-bold text-rose-800"
-                        onclick='mobileApp.book(${h(JSON.stringify(slot.id))}, ${h(JSON.stringify(assignment.serviceKey))})'>Reservar turno</button>` : ''}
+                      <div class="flex flex-wrap items-center justify-between gap-2"><strong class="text-sm">${clock.format(new Date(slot.startsAt))}</strong>
+                      ${slot.open ? `<button type="button" class="rounded-lg bg-rose-100 px-3 py-1.5 text-sm font-bold text-rose-800"
+                        onclick='mobileApp.book(${h(JSON.stringify(slot.id))})'>Reservar turno</button>` : ''}
                       </div>${records}</div>`;
                 }).join('');
                 return `<section class="app-card space-y-3 p-4">
                     <div class="flex flex-wrap items-start justify-between gap-3"><div>
-                      <h2 class="font-black">${h(service?.name || assignment.serviceKey)}</h2>
+                      <h2 class="font-black">${h(names.length === 1 ? names[0] : 'Agenda de actividades capilares')}</h2>
+                      ${names.length > 1 ? `<p class="text-sm text-slate-700">${h(names.join(' · '))}</p>` : ''}
                       <p class="text-sm text-slate-600">${h(assignment.person)} · ${h(assignment.location)}</p>
                     </div>
                     ${data.canConfigure && assignment.shiftAvailable ? `<button type="button" class="text-sm font-bold text-rose-700 underline" onclick="mobileApp.configure(${Number(assignment.id)})">Editar horario</button>` : ''}
@@ -6704,19 +6709,21 @@
                 return;
             }
             const previous = data.assignments.find(item => item.id === shiftId);
+            const enabled = previous ? (previous.serviceKeys || [previous.serviceKey]) : data.services.map(item => item.key);
             const select = 'class="w-full rounded-lg border border-slate-200 px-3 py-2"';
             const selected = (chosen, current) => chosen === current ? 'selected' : '';
             const result = await Swal.fire({
-                title: 'Programar actividad',
+                title: 'Programar agenda',
                 html: `<div class="grid gap-3 text-left text-sm">
                     <label>Impulsadora y punto de venta<select id="salon-shift" ${select}>
                       <option value="">Selecciona la asignación</option>
                       ${data.available.map(item => `<option value="${Number(item.id)}" ${selected(item.id, shiftId)}>${h(item.person)} · ${h(item.locationName)}</option>`).join('')}
                     </select></label>
-                    <label>Actividad<select id="salon-service" ${select}>
-                      <option value="">Selecciona la actividad</option>
-                      ${data.services.map(item => `<option value="${h(item.key)}" ${selected(item.key, previous?.serviceKey)}>${h(item.name)}</option>`).join('')}
-                    </select></label>
+                    <fieldset class="grid gap-2">
+                      <legend class="mb-1 font-bold">Servicios en esta agenda</legend>
+                      ${data.services.map(item => `<label class="flex items-center gap-2"><input type="checkbox" name="salon-services"
+                        value="${h(item.key)}" ${enabled.includes(item.key) ? 'checked' : ''}> ${h(item.name)}</label>`).join('')}
+                    </fieldset>
                     <label>Desde<input id="salon-from" type="time" value="${h(previous?.startTime || '10:00')}" ${select}></label>
                     <label>Hasta<input id="salon-to" type="time" value="${h(previous?.endTime || '19:00')}" ${select}></label>
                     <p class="text-slate-600">Las citas empiezan como máximo a las 17:00 y deben terminar dentro del horario disponible.</p>
@@ -6726,64 +6733,76 @@
                 preConfirm: async () => {
                     const field = id => Swal.getPopup().querySelector(id).value;
                     try {
+                        const keys = [...Swal.getPopup().querySelectorAll('input[name="salon-services"]:checked')].map(item => item.value);
+                        if (!keys.length) throw new Error('Activa al menos un servicio.');
                         return await this.api({ action: 'assign', shiftId: Number(field('#salon-shift')),
-                            day: this.day, key: field('#salon-service'), starts: field('#salon-from'), ends: field('#salon-to') });
+                            day: this.day, keys, starts: field('#salon-from'), ends: field('#salon-to') });
                     } catch (error) { Swal.showValidationMessage(error.message); }
                 }
             });
             if (result.isConfirmed) await this.reload();
         }
 
-        async book(slotId, serviceKey) {
-            const service = this.data?.services.find(item => item.key === serviceKey);
-            if (!service) return;
-            const minimum = new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' }).format(service.minimumCents / 100);
+        async book(slotId) {
+            const assignment = this.data?.assignments.find(entry => entry.slots.some(slot => slot.id === slotId));
+            const slot = assignment?.slots.find(item => item.id === slotId);
+            const keys = slot?.availableServices ?? (slot?.open ? [assignment.serviceKey] : []);
+            const choices = this.data?.services.filter(item => keys.includes(item.key)) || [];
+            if (!choices.length) return;
             const policy = this.data.bookingPolicy;
             if (!policy) {
                 await Swal.fire('Agenda desactualizada', 'Recarga la agenda para consultar las condiciones vigentes.', 'info');
                 return;
             }
-            const needsTone = serviceKey !== 'hidratacion';
+            const money = new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' });
             const tones = ['Negro', 'Castaño muy oscuro', 'Castaño oscuro', 'Castaño medio', 'Castaño claro',
                 'Rubio oscuro', 'Rubio medio', 'Rubio claro', 'Rubio muy claro', 'Rubio extra claro'];
             const options = '<option value="">Selecciona tono</option>' + tones.map((tone, index) => `<option value="${index + 1}">${index + 1} · ${tone}</option>`).join('');
             const input = 'class="block w-full rounded-lg border border-slate-200 px-3 py-2"';
+            const selectedService = popup => choices.find(item => item.key === popup.querySelector('#salon-book-service').value);
+            const includesColor = service => service.needsTone ?? service.key !== 'hidratacion';
             const result = await Swal.fire({
                 title: 'Reservar turno en tienda',
                 html: `<div class="grid gap-3 text-left text-sm">
+                    <label>Servicio<select id="salon-book-service" ${input}>
+                      ${choices.map(item => `<option value="${h(item.key)}">${h(item.name)}</option>`).join('')}
+                    </select></label>
                     <label>Nombre del cliente<input id="salon-name" maxlength="100" ${input}></label>
                     <label>Teléfono<input id="salon-phone" type="tel" maxlength="20" ${input}></label>
-                    ${needsTone ? `<label>Tono actual<select id="salon-current" ${input}>${options}</select></label>
-                    <label>Tono a aplicar<select id="salon-tone" ${input}>${options}</select></label>
-                    <p>Sin decoloración. El tono seleccionado debe ser igual o de numeración menor al actual.</p>` : ''}
-                    <p class="font-bold">Compra mínima de ${h(minimum)} en productos de ${h(service.brands.join(' o '))} antes de la atención.</p>
+                    <div id="salon-tone-group" hidden>
+                      <label>Tono que desea aplicar<select id="salon-tone" ${input}>${options}</select></label>
+                      <p class="mt-1">${h(policy.color || 'La asesora confirmará el tono compatible con el cabello. La actividad no incluye decoloración.')}</p>
+                    </div>
+                    <p id="salon-minimum" class="font-bold"></p>
                     <p>Atención presencial. El cliente comprará los materiales adicionales que apruebe en tienda. La duración y el costo de los productos son estimados. Una vez realizada la actividad, no hay devoluciones voluntarias del servicio, sin afectar los derechos que correspondan por ley.</p>
                     <p>${h(policy.arrival)}</p>
                     <p>${h(policy.refunds)}</p>
                     <label class="flex items-start gap-2"><input id="salon-consent" type="checkbox"> El cliente aceptó estas condiciones.</label>
                 </div>`,
                 didOpen: popup => {
-                    if (!needsTone) return;
-                    const current = popup.querySelector('#salon-current');
-                    const desired = popup.querySelector('#salon-tone');
-                    const limit = () => {
-                        for (const option of desired.options) option.disabled = Number(option.value) > Number(current.value);
-                        if (Number(desired.value) > Number(current.value)) desired.value = '';
+                    const update = () => {
+                        const service = selectedService(popup);
+                        popup.querySelector('#salon-tone-group').hidden = !includesColor(service);
+                        popup.querySelector('#salon-tone').value = '';
+                        popup.querySelector('#salon-consent').checked = false;
+                        popup.querySelector('#salon-minimum').textContent = `Compra mínima de ${money.format(service.minimumCents / 100)} en productos de ${service.brands.join(' o ')} antes de la atención.`;
                     };
-                    limit();
-                    current.addEventListener('change', limit);
+                    update();
+                    popup.querySelector('#salon-book-service').addEventListener('change', update);
                 },
                 showCancelButton: true, confirmButtonText: 'Reservar', cancelButtonText: 'Cancelar', showLoaderOnConfirm: true,
                 allowOutsideClick: () => !Swal.isLoading(),
                 preConfirm: async () => {
                     const popup = Swal.getPopup();
                     try {
+                        const service = selectedService(popup);
+                        const tone = Number(popup.querySelector('#salon-tone').value);
+                        if (includesColor(service) && !tone) throw new Error('Selecciona el tono que el cliente desea aplicar.');
                         if (!popup.querySelector('#salon-consent').checked) throw new Error('Registra la aceptación del cliente.');
-                        return await this.api({ action: 'book', slotId,
+                        return await this.api({ action: 'book', slotId, serviceKey: service.key,
                             name: popup.querySelector('#salon-name').value, phone: popup.querySelector('#salon-phone').value,
                             termsVersion: policy.version,
-                            ...(needsTone ? { currentTone: Number(popup.querySelector('#salon-current').value),
-                                selectedTone: Number(popup.querySelector('#salon-tone').value) } : {}),
+                            ...(includesColor(service) ? { selectedTone: tone } : {}),
                         });
                     } catch (error) { Swal.showValidationMessage(error.message); }
                 }
