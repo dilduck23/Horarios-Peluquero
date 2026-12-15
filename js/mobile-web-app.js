@@ -6788,9 +6788,6 @@
                 return;
             }
             const money = new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' });
-            const tones = ['Negro', 'Castaño muy oscuro', 'Castaño oscuro', 'Castaño medio', 'Castaño claro',
-                'Rubio oscuro', 'Rubio medio', 'Rubio claro', 'Rubio muy claro', 'Rubio extra claro'];
-            const options = '<option value="">Selecciona tono</option>' + tones.map((tone, index) => `<option value="${index + 1}">${index + 1} · ${tone}</option>`).join('');
             const input = 'class="block w-full rounded-lg border border-slate-200 px-3 py-2"';
             const selectedService = popup => choices.find(item => item.key === popup.querySelector('#salon-book-service').value);
             const includesColor = service => service.needsTone ?? service.key !== 'hidratacion';
@@ -6805,10 +6802,6 @@
                     <label>Número de factura<input id="salon-invoice" type="text" maxlength="24" ${input}>
                       <span class="text-slate-600">Escribe la factura completa o al menos los últimos 4 dígitos.</span>
                     </label>
-                    <div id="salon-tone-group" hidden>
-                      <label>Tono que desea aplicar<select id="salon-tone" ${input}>${options}</select></label>
-                      <p class="mt-1">${h(policy.color || 'La asesora confirmará el tono compatible con el cabello. La actividad no incluye decoloración.')}</p>
-                    </div>
                     <p id="salon-minimum" class="font-bold"></p>
                     <details class="rounded-lg border border-slate-200 px-3 py-2">
                       <summary class="cursor-pointer font-semibold">Condiciones de la actividad</summary>
@@ -6822,12 +6815,12 @@
                 didOpen: popup => {
                     const update = () => {
                         const service = selectedService(popup);
-                        popup.querySelector('#salon-tone-group').hidden = !includesColor(service);
                         const colorTerms = popup.querySelector('#salon-color-terms');
                         if (colorTerms) colorTerms.hidden = !includesColor(service);
-                        popup.querySelector('#salon-tone').value = '';
                         popup.querySelector('#salon-consent').checked = false;
-                        popup.querySelector('#salon-minimum').textContent = `Compra mínima de ${money.format(service.minimumCents / 100)} en productos de ${service.brands.join(' o ')} antes de la atención.`;
+                        popup.querySelector('#salon-minimum').textContent = service.minimumCents > 0
+                            ? `Compra mínima de ${money.format(service.minimumCents / 100)} en productos de ${service.brands.join(' o ')} antes de la atención.`
+                            : 'Tinturación gratis con la compra del kit Andrerio. El tono se define en tienda.';
                     };
                     update();
                     popup.querySelector('#salon-book-service').addEventListener('change', update);
@@ -6838,15 +6831,12 @@
                     const popup = Swal.getPopup();
                     try {
                         const service = selectedService(popup);
-                        const tone = Number(popup.querySelector('#salon-tone').value);
-                        if (includesColor(service) && !tone) throw new Error('Selecciona el tono que el cliente desea aplicar.');
                         const invoice = popup.querySelector('#salon-invoice').value.trim();
                         if (!/^(?:\d{4,18}|\d{3}-\d{3}-\d{4,12})$/.test(invoice)) throw new Error('Ingresa el número de factura o al menos sus últimos cuatro dígitos.');
                         if (!popup.querySelector('#salon-consent').checked) throw new Error('Registra la aceptación del cliente.');
                         return await this.api({ action: 'book', slotId, serviceKey: service.key, invoice,
                             name: popup.querySelector('#salon-name').value, phone: popup.querySelector('#salon-phone').value,
                             termsVersion: policy.version,
-                            ...(includesColor(service) ? { selectedTone: tone } : {}),
                         });
                     } catch (error) { Swal.showValidationMessage(error.message); }
                 }
