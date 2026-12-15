@@ -6735,6 +6735,9 @@
         }
 
         async book(slotId, serviceKey) {
+            const service = this.data?.services.find(item => item.key === serviceKey);
+            if (!service) return;
+            const minimum = new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' }).format(service.minimumCents / 100);
             const needsTone = serviceKey !== 'hidratacion';
             const tones = ['Negro', 'Castaño muy oscuro', 'Castaño oscuro', 'Castaño medio', 'Castaño claro',
                 'Rubio oscuro', 'Rubio medio', 'Rubio claro', 'Rubio muy claro', 'Rubio extra claro'];
@@ -6748,6 +6751,7 @@
                     ${needsTone ? `<label>Tono actual<select id="salon-current" ${input}>${options}</select></label>
                     <label>Tono a aplicar<select id="salon-tone" ${input}>${options}</select></label>
                     <p>Sin decoloración. El tono seleccionado debe ser igual o de numeración menor al actual.</p>` : ''}
+                    <p class="font-bold">Compra mínima de ${h(minimum)} en productos de ${h(service.brands.join(' o '))} antes de la atención.</p>
                     <p>Atención presencial. El cliente comprará los materiales adicionales que apruebe en tienda. La duración y el costo de los productos son estimados. Una vez realizada la actividad, no hay devoluciones voluntarias del servicio, sin afectar los derechos que correspondan por ley.</p>
                     <label class="flex items-start gap-2"><input id="salon-consent" type="checkbox"> El cliente aceptó estas condiciones.</label>
                 </div>`,
@@ -6783,7 +6787,7 @@
         async setBookingStatus(id, status) {
             const result = await Swal.fire({
                 title: status === 'CANCELLED' ? 'Cancelar turno' : 'Confirmar atención',
-                text: status === 'CANCELLED' ? 'El horario se libera para otra cita.' : 'Registra que el servicio fue realizado en el punto de venta.',
+                text: status === 'CANCELLED' ? 'El horario se libera para otra cita.' : 'Confirma que se verificó la compra requerida y se realizó el servicio en el punto de venta.',
                 showCancelButton: true, confirmButtonText: 'Confirmar', cancelButtonText: 'Volver',
                 showLoaderOnConfirm: true, allowOutsideClick: () => !Swal.isLoading(),
                 preConfirm: async () => {
