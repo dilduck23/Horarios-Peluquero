@@ -6738,6 +6738,11 @@
             const service = this.data?.services.find(item => item.key === serviceKey);
             if (!service) return;
             const minimum = new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' }).format(service.minimumCents / 100);
+            const policy = this.data.bookingPolicy;
+            if (!policy) {
+                await Swal.fire('Agenda desactualizada', 'Recarga la agenda para consultar las condiciones vigentes.', 'info');
+                return;
+            }
             const needsTone = serviceKey !== 'hidratacion';
             const tones = ['Negro', 'Castaño muy oscuro', 'Castaño oscuro', 'Castaño medio', 'Castaño claro',
                 'Rubio oscuro', 'Rubio medio', 'Rubio claro', 'Rubio muy claro', 'Rubio extra claro'];
@@ -6753,6 +6758,8 @@
                     <p>Sin decoloración. El tono seleccionado debe ser igual o de numeración menor al actual.</p>` : ''}
                     <p class="font-bold">Compra mínima de ${h(minimum)} en productos de ${h(service.brands.join(' o '))} antes de la atención.</p>
                     <p>Atención presencial. El cliente comprará los materiales adicionales que apruebe en tienda. La duración y el costo de los productos son estimados. Una vez realizada la actividad, no hay devoluciones voluntarias del servicio, sin afectar los derechos que correspondan por ley.</p>
+                    <p>${h(policy.arrival)}</p>
+                    <p>${h(policy.refunds)}</p>
                     <label class="flex items-start gap-2"><input id="salon-consent" type="checkbox"> El cliente aceptó estas condiciones.</label>
                 </div>`,
                 didOpen: popup => {
@@ -6774,7 +6781,7 @@
                         if (!popup.querySelector('#salon-consent').checked) throw new Error('Registra la aceptación del cliente.');
                         return await this.api({ action: 'book', slotId,
                             name: popup.querySelector('#salon-name').value, phone: popup.querySelector('#salon-phone').value,
-                            termsVersion: 'activaciones-capilares-1',
+                            termsVersion: policy.version,
                             ...(needsTone ? { currentTone: Number(popup.querySelector('#salon-current').value),
                                 selectedTone: Number(popup.querySelector('#salon-tone').value) } : {}),
                         });
