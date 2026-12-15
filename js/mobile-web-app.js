@@ -65,7 +65,7 @@
                 ['messages', 'mensajes.html', 'inbox', 'Buzón'],
                 ['planner', 'index.html', 'space_dashboard', 'Planificar'],
                 ['pickups', 'retiros.html', 'qr_code_scanner', 'Retiros'],
-                ...(layoutMode === 'desktop' ? [['activations', 'activaciones.html', 'event_available', 'Activaciones']] : []),
+                ...(layoutMode === 'desktop' ? [['activations', 'activaciones.html', 'event_available', 'Agendar']] : []),
                 ['nav', 'navegacion.html', 'apps', 'Navegación']
             ];
         }
@@ -89,7 +89,7 @@
         ];
         if (layoutMode === 'desktop') items.splice(-1, 0,
             ['pickups', 'retiros.html', 'qr_code_scanner', 'Retiros'],
-            ['activations', 'activaciones.html', 'event_available', 'Activaciones'],
+            ['activations', 'activaciones.html', 'event_available', 'Agendar'],
             ['sales', 'ventas.html', 'point_of_sale', 'Ventas'],
             ['vendors', 'proveedores-web.html', 'link', 'Proveedores web']);
         return items;
@@ -6646,7 +6646,7 @@
               onchange="mobileApp.selectDay(this.value)" class="rounded-xl border border-slate-200 px-3 py-2"></label>`;
             const body = this.error ? `<p role="alert" class="app-card p-4 text-red-800">${h(this.error)}</p>`
                 : data ? this.renderAgenda(data) : '<p role="status" class="app-card p-4">Cargando agenda…</p>';
-            shell('activations', 'Activaciones', 'Agenda de servicios capilares por punto de venta',
+            shell('activations', 'Agendar', 'Agenda de servicios por punto de venta',
                 iconButton('refresh', 'mobileApp.reload()', 'Actualizar'),
                 `<div class="grid gap-4"><section class="app-card flex flex-wrap items-end gap-3 p-4">${dateInput}
                   ${data?.canConfigure ? '<button type="button" onclick="mobileApp.configure()" class="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white">Programar actividad</button>' : ''}
@@ -6663,7 +6663,8 @@
                 const names = data.services.filter(service => keys.includes(service.key)).map(service => service.name);
                 const slots = assignment.slots.map(slot => {
                     const records = slot.bookings.map(booking => {
-                        const reference = booking.orderNumber ? `Pedido #${booking.orderNumber}` : 'Reserva de tienda';
+                        const reference = booking.orderNumber ? `Pedido #${booking.orderNumber}`
+                            : booking.invoice ? `Factura #${booking.invoice}` : 'Reserva de tienda';
                         const tone = booking.selectedTone == null ? '' : ` · Tono deseado ${booking.selectedTone}`;
                         const service = data.services.find(item => item.key === booking.serviceKey);
                         const end = service && new Date(new Date(slot.startsAt).getTime() + service.durationMinutes * 60_000);
@@ -6685,7 +6686,7 @@
                     return `<div class="space-y-2 rounded-xl bg-slate-50 p-3">
                       <div class="flex flex-wrap items-center justify-between gap-2"><strong class="text-sm">${clock.format(new Date(slot.startsAt))}</strong>
                       ${slot.open ? `<button type="button" class="rounded-lg bg-rose-100 px-3 py-1.5 text-sm font-bold text-rose-800"
-                        onclick='mobileApp.book(${h(JSON.stringify(slot.id))})'>Reservar turno</button>` : ''}
+                        onclick='mobileApp.book(${h(JSON.stringify(slot.id))})'>Agendar</button>` : ''}
                       </div>${records}</div>`;
                 }).join('');
                 return `<section class="app-card space-y-3 p-4">
@@ -6696,6 +6697,7 @@
                     </div>
                     ${data.canConfigure && assignment.shiftAvailable ? `<button type="button" class="text-sm font-bold text-rose-700 underline" onclick="mobileApp.configure(${Number(assignment.id)})">Editar horario</button>` : ''}
                     </div>
+                    ${assignment.unavailable?.length ? `<p class="text-sm text-slate-700">No disponible · ${assignment.unavailable.map(pause => h(pause.starts + '–' + pause.ends)).join(' · ')}</p>` : ''}
                     ${!assignment.shiftAvailable ? '<p class="text-sm font-semibold text-amber-800">Cambió la asignación de Horarios. Revisa las reservas y contacta a los clientes afectados.</p>' : ''}
                     <div class="grid gap-2 md:grid-cols-2 xl:grid-cols-3">${slots}</div>
                 </section>`;
@@ -6713,6 +6715,11 @@
                 : data.services.filter(item => item.defaultForShift !== false).map(item => item.key);
             const select = 'class="w-full rounded-lg border border-slate-200 px-3 py-2"';
             const selected = (chosen, current) => chosen === current ? 'selected' : '';
+            const pauseRow = (pause = {}) => `<div data-salon-pause class="grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+                <label>Desde<input data-start type="time" value="${h(pause.starts || '')}" ${select}></label>
+                <label>Hasta<input data-end type="time" value="${h(pause.ends || '')}" ${select}></label>
+                <button type="button" class="min-h-11 px-2 font-semibold text-rose-800" aria-label="Quitar bloque de no disponibilidad" data-remove>Quitar</button>
+            </div>`;
             const result = await Swal.fire({
                 title: 'Programar agenda',
                 html: `<div class="grid gap-3 text-left text-sm">
@@ -6727,8 +6734,29 @@
                     </fieldset>
                     <label>Desde<input id="salon-from" type="time" value="${h(previous?.startTime || '10:00')}" ${select}></label>
                     <label>Hasta<input id="salon-to" type="time" value="${h(previous?.endTime || '19:00')}" ${select}></label>
+                    <fieldset class="grid gap-2">
+                      <legend class="mb-1 font-bold">Horarios de no disponibilidad</legend>
+                      <div id="salon-pauses" class="grid gap-2">${(previous?.unavailable || []).map(pauseRow).join('')}</div>
+                      <button id="salon-add-pause" type="button" class="min-h-11 justify-self-start font-bold text-rose-800 underline">Agregar bloque de comida o pausa</button>
+                    </fieldset>
                     <p class="text-slate-600">Las citas empiezan como máximo a las 17:00 y deben terminar dentro del horario disponible.</p>
                 </div>`,
+                didOpen: popup => {
+                    const list = popup.querySelector('#salon-pauses');
+                    const add = popup.querySelector('#salon-add-pause');
+                    add.disabled = list.children.length >= 6;
+                    add.addEventListener('click', () => {
+                        list.insertAdjacentHTML('beforeend', pauseRow());
+                        list.lastElementChild.querySelector('[data-start]').focus();
+                        add.disabled = list.children.length >= 6;
+                    });
+                    list.addEventListener('click', event => {
+                        if (!event.target.closest('[data-remove]')) return;
+                        event.target.closest('[data-salon-pause]').remove();
+                        add.disabled = false;
+                        add.focus();
+                    });
+                },
                 showCancelButton: true, confirmButtonText: 'Guardar actividad', cancelButtonText: 'Cancelar', showLoaderOnConfirm: true,
                 allowOutsideClick: () => !Swal.isLoading(),
                 preConfirm: async () => {
@@ -6736,8 +6764,12 @@
                     try {
                         const keys = [...Swal.getPopup().querySelectorAll('input[name="salon-services"]:checked')].map(item => item.value);
                         if (!keys.length) throw new Error('Activa al menos un servicio.');
+                        const unavailable = [...Swal.getPopup().querySelectorAll('[data-salon-pause]')].map(row => ({
+                            starts: row.querySelector('[data-start]').value, ends: row.querySelector('[data-end]').value
+                        }));
+                        if (unavailable.some(pause => !pause.starts || !pause.ends)) throw new Error('Completa el inicio y fin de cada bloque.');
                         return await this.api({ action: 'assign', shiftId: Number(field('#salon-shift')),
-                            day: this.day, keys, starts: field('#salon-from'), ends: field('#salon-to') });
+                            day: this.day, keys, starts: field('#salon-from'), ends: field('#salon-to'), unavailable });
                     } catch (error) { Swal.showValidationMessage(error.message); }
                 }
             });
@@ -6763,27 +6795,36 @@
             const selectedService = popup => choices.find(item => item.key === popup.querySelector('#salon-book-service').value);
             const includesColor = service => service.needsTone ?? service.key !== 'hidratacion';
             const result = await Swal.fire({
-                title: 'Reservar turno en tienda',
+                title: 'Agendar cita en tienda',
                 html: `<div class="grid gap-3 text-left text-sm">
                     <label>Servicio<select id="salon-book-service" ${input}>
                       ${choices.map(item => `<option value="${h(item.key)}">${h(item.name)}</option>`).join('')}
                     </select></label>
                     <label>Nombre del cliente<input id="salon-name" maxlength="100" ${input}></label>
                     <label>Teléfono<input id="salon-phone" type="tel" maxlength="20" ${input}></label>
+                    <label>Número de factura<input id="salon-invoice" type="text" maxlength="24" ${input}>
+                      <span class="text-slate-600">Escribe la factura completa o al menos los últimos 4 dígitos.</span>
+                    </label>
                     <div id="salon-tone-group" hidden>
                       <label>Tono que desea aplicar<select id="salon-tone" ${input}>${options}</select></label>
                       <p class="mt-1">${h(policy.color || 'La asesora confirmará el tono compatible con el cabello. La actividad no incluye decoloración.')}</p>
                     </div>
                     <p id="salon-minimum" class="font-bold"></p>
-                    <p>Atención presencial. El cliente comprará los materiales adicionales que apruebe en tienda. La duración y el costo de los productos son estimados. Una vez realizada la actividad, no hay devoluciones voluntarias del servicio, sin afectar los derechos que correspondan por ley.</p>
-                    <p>${h(policy.arrival)}</p>
-                    ${policy.refunds ? `<p>${h(policy.refunds)}</p>` : ''}
+                    <details class="rounded-lg border border-slate-200 px-3 py-2">
+                      <summary class="cursor-pointer font-semibold">Condiciones de la actividad</summary>
+                      ${(policy.sections || []).map((section, index) => `<div class="mt-3" ${index === 4 ? 'id="salon-color-terms" hidden' : ''}>
+                        <p class="font-bold">${h(section.title)}</p>
+                        <ul class="list-disc pl-5">${section.items.map(item => `<li>${h(item)}</li>`).join('')}</ul>
+                      </div>`).join('')}
+                    </details>
                     <label class="flex items-start gap-2"><input id="salon-consent" type="checkbox"> El cliente aceptó estas condiciones.</label>
                 </div>`,
                 didOpen: popup => {
                     const update = () => {
                         const service = selectedService(popup);
                         popup.querySelector('#salon-tone-group').hidden = !includesColor(service);
+                        const colorTerms = popup.querySelector('#salon-color-terms');
+                        if (colorTerms) colorTerms.hidden = !includesColor(service);
                         popup.querySelector('#salon-tone').value = '';
                         popup.querySelector('#salon-consent').checked = false;
                         popup.querySelector('#salon-minimum').textContent = `Compra mínima de ${money.format(service.minimumCents / 100)} en productos de ${service.brands.join(' o ')} antes de la atención.`;
@@ -6799,8 +6840,10 @@
                         const service = selectedService(popup);
                         const tone = Number(popup.querySelector('#salon-tone').value);
                         if (includesColor(service) && !tone) throw new Error('Selecciona el tono que el cliente desea aplicar.');
+                        const invoice = popup.querySelector('#salon-invoice').value.trim();
+                        if (!/^(?:\d{4,18}|\d{3}-\d{3}-\d{4,12})$/.test(invoice)) throw new Error('Ingresa el número de factura o al menos sus últimos cuatro dígitos.');
                         if (!popup.querySelector('#salon-consent').checked) throw new Error('Registra la aceptación del cliente.');
-                        return await this.api({ action: 'book', slotId, serviceKey: service.key,
+                        return await this.api({ action: 'book', slotId, serviceKey: service.key, invoice,
                             name: popup.querySelector('#salon-name').value, phone: popup.querySelector('#salon-phone').value,
                             termsVersion: policy.version,
                             ...(includesColor(service) ? { selectedTone: tone } : {}),
@@ -6855,7 +6898,7 @@
                 <a class="navigation-tile app-card" href="guias-envio.html"><span class="navigation-icon" style="background:rgba(14,159,143,.16);color:#0E9F8F"><span class="material-icons" aria-hidden="true">local_shipping</span></span><span class="flex-1 min-w-0"><strong class="app-list-title block">Crear Guías de Envío</strong><span class="app-list-subtitle block">Formulario, vista previa y descarga en PDF</span></span><span class="material-icons text-slate-400" aria-hidden="true">chevron_right</span></a>
                 ${this.session.isManager ? `<a class="navigation-tile app-card" href="retiros.html"><span class="navigation-icon" style="background:rgba(232,93,117,.16);color:#bc3452"><span class="material-icons">qr_code_scanner</span></span><span class="flex-1 min-w-0"><strong class="app-list-title block">Retiros</strong><span class="app-list-subtitle block">Verificar códigos y confirmar entregas</span></span><span class="pickup-nav-badge" data-pickup-badge hidden aria-hidden="true"></span><span class="material-icons text-slate-400">chevron_right</span></a>` : ''}
                 ${this.session.isStoreUser ? `<a class="navigation-tile app-card" href="personal.html"><span class="navigation-icon" style="background:rgba(14,159,143,.16);color:#0E9F8F"><span class="material-icons">work_outline</span></span><span class="flex-1 min-w-0"><strong class="app-list-title block">Interno</strong><span class="app-list-subtitle block">Horario del personal interno</span></span><span class="material-icons text-slate-400">chevron_right</span></a>` : ''}
-                ${this.session.isManager || this.session.isStoreUser ? '<a class="navigation-tile app-card" href="activaciones.html"><span class="navigation-icon"><span class="material-icons">event_available</span></span><span><strong class="app-list-title block">Activaciones</strong><span class="app-list-subtitle block">Agenda y reservas en tienda</span></span></a>' : ''}
+                ${this.session.isManager || this.session.isStoreUser ? '<a class="navigation-tile app-card" href="activaciones.html"><span class="navigation-icon"><span class="material-icons">event_available</span></span><span><strong class="app-list-title block">Agendar</strong><span class="app-list-subtitle block">Activaciones y reservas en tienda</span></span></a>' : ''}
                 <button class="navigation-tile app-card" onclick="mobileApp.openData()">
                     <span class="navigation-icon" style="background:rgba(232,93,117,.16);color:#E85D75"><span class="material-icons">dataset</span></span>
                     <span class="flex-1 min-w-0"><strong class="app-list-title block">Datos</strong><span class="app-list-subtitle block">Personal, tiendas, categorías e interno</span></span>

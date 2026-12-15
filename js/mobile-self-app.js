@@ -226,6 +226,7 @@
                         <button class="planner-icon-btn" onclick="SelfMobileApp.load()"><span class="material-icons">refresh</span></button>
                         <button class="planner-icon-btn" onclick="SelfMobileApp.logout()"><span class="material-icons">logout</span></button>
                     </header>
+                    ${this.kind === 'staff' ? '<div class="px-4 py-3"><button type="button" class="min-h-11 rounded-xl bg-rose-700 px-4 font-bold text-white" onclick="HorariosProposal.open(SelfMobileApp.profile)">Proponer actividad</button></div>' : ''}
                     ${this.monthControls()}
                     <section class="self-calendar-card app-card">
                         ${this.profileHeader(name)}

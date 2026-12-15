@@ -37,7 +37,7 @@ const server = createServer(async (req, res) => {
     const requestUrl = new URL(req.url || '/', 'http://localhost');
     // Development-only, exact-route proxy: keep the Horarios token on localhost
     // and use the unpublished Web Peluquero API without browser CORS errors.
-    if (['/api/horarios/pickups', '/api/horarios/vendor-integrations', '/api/horarios/activations'].includes(requestUrl.pathname)) {
+    if (['/api/horarios/pickups', '/api/horarios/vendor-integrations', '/api/horarios/activations', '/api/horarios/activation-proposals'].includes(requestUrl.pathname)) {
         if (!['GET', 'POST'].includes(req.method || '')) {
             res.writeHead(405, { 'content-type': 'application/json; charset=utf-8', allow: 'GET, POST' });
             res.end(JSON.stringify({ success: false, error: 'Método no permitido' }));
