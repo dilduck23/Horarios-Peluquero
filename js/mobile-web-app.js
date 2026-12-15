@@ -6599,18 +6599,26 @@
         constructor() {
             super('activations');
             const params = new URLSearchParams(window.location.search);
-            this.day = /^\d{4}-\d{2}-\d{2}$/.test(params.get('fecha') || '') ? params.get('fecha') : dateKey(new Date());
+            this.day = /^\d{4}-\d{2}-\d{2}$/.test(params.get('fecha') || '') ? params.get('fecha') : todayKeyInGuayaquil();
             this.data = null;
             this.error = '';
             this.requestId = 0;
+            this.upcoming = [];
+            this.upcomingError = '';
+            this.upcomingRequestId = 0;
+            this.dateLabel = new Intl.DateTimeFormat('es-EC', {
+                timeZone: 'America/Guayaquil', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
+            });
         }
 
-        async api(payload) {
+        async api(payload, params = { fecha: this.day }) {
             const { data, error } = await db.auth.getSession();
             if (error || !data?.session?.access_token) throw new Error('Vuelve a iniciar sesión en Horarios.');
             const local = ['localhost', '127.0.0.1'].includes(window.location.hostname);
             const base = local ? window.location.origin : 'https://elpeluquero.ec';
-            const response = await fetch(`${base}/api/horarios/activations?fecha=${encodeURIComponent(this.day)}`, {
+            const url = new URL('/api/horarios/activations', base);
+            for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+            const response = await fetch(url, {
                 method: payload ? 'POST' : 'GET',
                 headers: { Authorization: `Bearer ${data.session.access_token}`, ...(payload ? { 'Content-Type': 'application/json' } : {}) },
                 ...(payload ? { body: JSON.stringify(payload) } : {}),
@@ -6621,7 +6629,7 @@
             return result.data;
         }
 
-        async load() {
+        async loadDay() {
             const id = ++this.requestId;
             try {
                 const data = await this.api();
@@ -6629,15 +6637,61 @@
             } catch (error) {
                 if (id === this.requestId) { this.error = error.message; this.data = null; }
             }
+            return id === this.requestId;
         }
 
-        async selectDay(value) {
-            if (!value || value === this.day) return;
-            this.day = value;
-            this.data = null;
-            this.renderLoading();
-            await this.load();
-            this.render();
+        async loadUpcoming() {
+            const id = ++this.upcomingRequestId;
+            try {
+                const data = await this.api(null, { vista: 'proximas' });
+                if (!Array.isArray(data?.days)) throw new Error('No se pudo consultar las próximas actividades.');
+                if (id === this.upcomingRequestId) { this.upcoming = data.days; this.upcomingError = ''; }
+            } catch (error) {
+                if (id === this.upcomingRequestId) this.upcomingError = error.message;
+            }
+        }
+
+        async load() {
+            await Promise.all([this.loadDay(), this.loadUpcoming()]);
+        }
+
+        async selectDay(value, showTurns = false) {
+            if (!value) return;
+            if (value !== this.day) {
+                this.day = value;
+                this.data = null;
+                this.error = '';
+                this.render();
+                if (!await this.loadDay()) return;
+                this.render();
+            }
+            if (showTurns) document.getElementById('salon-selected-day')?.focus();
+        }
+
+        formatDay(day) {
+            const date = new Date(`${day}T12:00:00-05:00`);
+            return Number.isNaN(date.getTime()) ? day : this.dateLabel.format(date);
+        }
+
+        renderUpcoming() {
+            const dates = this.upcoming.map(({ day, bookingOpensOn, activities }) => {
+                const selected = day === this.day;
+                return `<li><button type="button" aria-pressed="${selected}" aria-controls="salon-selected-day"
+                    onclick='mobileApp.selectDay(${h(JSON.stringify(day))}, true)'
+                    class="flex h-full w-full flex-col gap-1 rounded-xl border px-3 py-2.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-700 ${selected ? 'border-rose-400 bg-rose-50' : 'border-slate-200 bg-white hover:bg-rose-50'}">
+                    <time datetime="${h(day)}" class="font-bold first-letter:uppercase">${h(this.formatDay(day))}</time>
+                    ${activities.map(({ locationName, services }) => `<span class="text-sm text-slate-700">
+                        <strong>${h(locationName)}</strong> · ${services.map(h).join(' · ')}
+                    </span>`).join('')}
+                    ${bookingOpensOn > todayKeyInGuayaquil() ? `<span class="text-xs text-slate-600">Reservas desde el ${h(this.formatDay(bookingOpensOn))}</span>` : ''}
+                </button></li>`;
+            }).join('');
+            return `<section aria-labelledby="salon-upcoming-heading" class="app-card grid gap-3 p-4">
+                <h2 id="salon-upcoming-heading" class="font-black">Próximas actividades</h2>
+                ${this.upcomingError ? `<p role="alert" class="text-sm text-red-800">${h(this.upcomingError)}</p>` : ''}
+                ${dates ? `<ul class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">${dates}</ul>`
+                    : this.upcomingError ? '' : '<p class="text-sm text-slate-600">No hay próximas actividades programadas.</p>'}
+            </section>`;
         }
 
         render() {
@@ -6648,9 +6702,10 @@
                 : data ? this.renderAgenda(data) : '<p role="status" class="app-card p-4">Cargando agenda…</p>';
             shell('activations', 'Agendar', 'Agenda de servicios por punto de venta',
                 iconButton('refresh', 'mobileApp.reload()', 'Actualizar'),
-                `<div class="grid gap-4"><section class="app-card flex flex-wrap items-end gap-3 p-4">${dateInput}
+                `<div class="grid gap-4">${this.renderUpcoming()}<section class="app-card flex flex-wrap items-end gap-3 p-4">${dateInput}
                   ${data?.canConfigure ? '<button type="button" onclick="mobileApp.configure()" class="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white">Programar actividad</button>' : ''}
-                </section>${body}</div>`);
+                </section><section id="salon-selected-day" aria-label="Turnos del ${h(this.formatDay(this.day))}"
+                  tabindex="-1" class="grid gap-4">${body}</section></div>`);
         }
 
         renderAgenda(data) {
