@@ -6599,7 +6599,7 @@
         constructor() {
             super('activations');
             const params = new URLSearchParams(window.location.search);
-            this.day = /^\d{4}-\d{2}-\d{2}$/.test(params.get('fecha') || '') ? params.get('fecha') : todayKeyInGuayaquil();
+            this.day = /^\d{4}-\d{2}-\d{2}$/.test(params.get('fecha') || '') ? params.get('fecha') : null;
             this.data = null;
             this.error = '';
             this.requestId = 0;
@@ -6611,7 +6611,7 @@
             });
         }
 
-        async api(payload, params = { fecha: this.day }) {
+        async api(payload, params = this.day ? { fecha: this.day } : {}) {
             const { data, error } = await db.auth.getSession();
             if (error || !data?.session?.access_token) throw new Error('Vuelve a iniciar sesión en Horarios.');
             const local = ['localhost', '127.0.0.1'].includes(window.location.hostname);
@@ -6623,9 +6623,11 @@
                 headers: { Authorization: `Bearer ${data.session.access_token}`, ...(payload ? { 'Content-Type': 'application/json' } : {}) },
                 ...(payload ? { body: JSON.stringify(payload) } : {}),
                 cache: 'no-store'
+            }).catch(() => {
+                throw new Error('No pudimos conectar con la agenda. Pulsa Actualizar para reintentar.');
             });
-            const result = await response.json();
-            if (!response.ok || !result.success) throw new Error(result.error || 'No se pudo actualizar la agenda.');
+            const result = await response.json().catch(() => null);
+            if (!response.ok || !result?.success) throw new Error(result?.error || 'No se pudo actualizar la agenda.');
             return result.data;
         }
 
@@ -6652,12 +6654,12 @@
         }
 
         async load() {
-            await Promise.all([this.loadDay(), this.loadUpcoming()]);
+            await Promise.all([this.day ? this.loadDay() : null, this.loadUpcoming()]);
         }
 
         async selectDay(value, showTurns = false) {
             if (!value) return;
-            if (value !== this.day) {
+            if (value !== this.day || !this.data) {
                 this.day = value;
                 this.data = null;
                 this.error = '';
@@ -6668,26 +6670,53 @@
             if (showTurns) document.getElementById('salon-selected-day')?.focus();
         }
 
+        async programActivity() {
+            if (!this.session.isManager) return;
+            const today = todayKeyInGuayaquil();
+            const initial = this.day && this.day >= today ? this.day : today;
+            const result = await Swal.fire({
+                title: 'Fecha de la nueva actividad',
+                html: `<label class="grid gap-1 text-left text-sm font-bold">Fecha de la actividad
+                    <input type="date" min="${h(today)}" value="${h(initial)}"
+                        id="salon-new-activity-day" class="rounded-xl border border-slate-200 px-3 py-2">
+                </label>`,
+                showCancelButton: true, confirmButtonText: 'Continuar', cancelButtonText: 'Cancelar',
+                preConfirm: () => {
+                    const field = Swal.getPopup().querySelector('#salon-new-activity-day');
+                    if (field.value && field.checkValidity()) return field.value;
+                    Swal.showValidationMessage('Elige una fecha de hoy en adelante.');
+                    return false;
+                }
+            });
+            if (!result.isConfirmed) return;
+            await this.selectDay(result.value);
+            if (this.day === result.value && this.data) await this.configure();
+        }
+
         formatDay(day) {
             const date = new Date(`${day}T12:00:00-05:00`);
             return Number.isNaN(date.getTime()) ? day : this.dateLabel.format(date);
         }
 
         renderUpcoming() {
+            const today = todayKeyInGuayaquil();
             const dates = this.upcoming.map(({ day, bookingOpensOn, activities }) => {
                 const selected = day === this.day;
-                return `<li><button type="button" aria-pressed="${selected}" aria-controls="salon-selected-day"
+                return `<li><button type="button" aria-pressed="${selected}"${this.day ? ' aria-controls="salon-selected-day"' : ''}
                     onclick='mobileApp.selectDay(${h(JSON.stringify(day))}, true)'
                     class="flex h-full w-full flex-col gap-1 rounded-xl border px-3 py-2.5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-rose-700 ${selected ? 'border-rose-400 bg-rose-50' : 'border-slate-200 bg-white hover:bg-rose-50'}">
                     <time datetime="${h(day)}" class="font-bold first-letter:uppercase">${h(this.formatDay(day))}</time>
                     ${activities.map(({ locationName, services }) => `<span class="text-sm text-slate-700">
                         <strong>${h(locationName)}</strong> · ${services.map(h).join(' · ')}
                     </span>`).join('')}
-                    ${bookingOpensOn > todayKeyInGuayaquil() ? `<span class="text-xs text-slate-600">Reservas desde el ${h(this.formatDay(bookingOpensOn))}</span>` : ''}
+                    ${bookingOpensOn > today ? `<span class="text-xs text-slate-600">Reservas desde el ${h(this.formatDay(bookingOpensOn))}</span>` : ''}
                 </button></li>`;
             }).join('');
             return `<section aria-labelledby="salon-upcoming-heading" class="app-card grid gap-3 p-4">
-                <h2 id="salon-upcoming-heading" class="font-black">Próximas actividades</h2>
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <h2 id="salon-upcoming-heading" class="font-black">Próximas actividades</h2>
+                    ${this.session.isManager ? '<button type="button" onclick="mobileApp.programActivity()" class="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white">Programar actividad</button>' : ''}
+                </div>
                 ${this.upcomingError ? `<p role="alert" class="text-sm text-red-800">${h(this.upcomingError)}</p>` : ''}
                 ${dates ? `<ul class="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">${dates}</ul>`
                     : this.upcomingError ? '' : '<p class="text-sm text-slate-600">No hay próximas actividades programadas.</p>'}
@@ -6695,17 +6724,15 @@
         }
 
         render() {
-            const data = this.data;
-            const dateInput = `<label class="grid gap-1 text-sm font-bold">Fecha<input type="date" value="${h(this.day)}"
-              onchange="mobileApp.selectDay(this.value)" class="rounded-xl border border-slate-200 px-3 py-2"></label>`;
             const body = this.error ? `<p role="alert" class="app-card p-4 text-red-800">${h(this.error)}</p>`
-                : data ? this.renderAgenda(data) : '<p role="status" class="app-card p-4">Cargando agenda…</p>';
+                : this.data ? this.renderAgenda(this.data) : '<p role="status" class="app-card p-4">Cargando turnos…</p>';
+            const detail = this.day ? `<section id="salon-selected-day" aria-labelledby="salon-selected-day-heading" tabindex="-1" class="grid gap-3">
+                <h2 id="salon-selected-day-heading" class="font-bold">Turnos del ${h(this.formatDay(this.day))}</h2>
+                ${body}
+            </section>` : '';
             shell('activations', 'Agendar', 'Agenda de servicios por punto de venta',
                 iconButton('refresh', 'mobileApp.reload()', 'Actualizar'),
-                `<div class="grid gap-4">${this.renderUpcoming()}<section class="app-card flex flex-wrap items-end gap-3 p-4">${dateInput}
-                  ${data?.canConfigure ? '<button type="button" onclick="mobileApp.configure()" class="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white">Programar actividad</button>' : ''}
-                </section><section id="salon-selected-day" aria-label="Turnos del ${h(this.formatDay(this.day))}"
-                  tabindex="-1" class="grid gap-4">${body}</section></div>`);
+                `<div class="grid gap-4">${this.renderUpcoming()}${detail}</div>`);
         }
 
         renderAgenda(data) {
