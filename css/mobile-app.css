@@ -3989,3 +3989,18 @@ nav.fixed {
     .pickup-list-end { align-items: flex-start; }
     .pickup-order-tags { flex-direction: row; justify-content: flex-start; align-items: center; }
 }
+
+/* Autorizaciones de retiro en tienda */
+.pv{font:14px/1.5 Inter,sans-serif;color:#1e293b;text-align:left;overflow-wrap:anywhere}
+.pv small{display:block;color:#526176;font-size:12px;margin:3px 0}
+.pv article{padding:12px 0;border-bottom:1px solid #e2e8f0}
+.pv .pv-line,.pv-counts,.pv-actions{display:flex;justify-content:space-between;gap:10px;margin:8px 0}
+.pv-line b{white-space:nowrap}
+.pv-counts label,.pv-code{display:block;flex:1;min-width:0;font-weight:600;font-size:13px}
+.pv-counts input,.pv-code input{display:block;width:100%;border:1px solid #cbd5e1;min-height:44px;border-radius:10px;padding:8px 12px;margin-top:5px;font-size:16px}
+.pv-code input{text-transform:uppercase;letter-spacing:.4em;text-align:center}
+.pv-actions button,.pv-history summary{color:#9f2547;font-weight:600;cursor:pointer;min-height:44px;padding:10px 0}
+.pv .pickup-check{margin:10px 0;padding:12px}
+.pv-summary{padding:12px;border-radius:12px;background:#f1f5f9;font-weight:600;margin-top:12px}
+.pv-rest{color:#952445;border:1px solid #e2b7c0;background:#fff7f9;padding:8px 12px;border-radius:10px;min-height:44px;margin:12px 0 0;width:100%;font-weight:600;cursor:pointer}
+.pv-counts input,.pv-code input{box-sizing:border-box;min-width:0}

@@ -6128,6 +6128,7 @@
                 <section class="app-card pickup-pending" aria-labelledby="pickup-pending-heading">
                     <div class="pickup-pending-head"><div><h2 id="pickup-pending-heading">Retiros pendientes</h2><p>${this.pendingBusy ? 'Actualizando…' : `${h(this.pendingTotal)} pedido${this.pendingTotal === 1 ? '' : 's'} pendiente${this.pendingTotal === 1 ? '' : 's'}`}</p></div><button type="button" class="pickup-secondary" onclick="mobileApp.reload()" ${this.pendingBusy ? 'disabled' : ''}><span class="material-icons" aria-hidden="true">refresh</span> Actualizar</button></div>
                     ${this.success ? `<p class="pickup-alert success" role="status">${h(this.success)}</p>` : ''}
+                    <button type="button" class="pickup-secondary" onclick="mobileApp.visitHistory()">Historial por pedido</button>
                     <label class="pickup-label" for="pickup-store">Tienda de retiro</label>
                     ${this.canChoosePickupStore ? `<select id="pickup-store" class="pickup-store-select" onchange="mobileApp.changePickupStore(this.value)" ${this.pendingBusy ? 'disabled' : ''}><option value="all" ${this.pendingLocationId === 'all' ? 'selected' : ''}>Todas las tiendas</option>${this.pendingLocations.map((location) => `<option value="${h(location.id)}" ${location.id === this.pendingLocationId ? 'selected' : ''}>${h(location.name)}</option>`).join('')}</select>` : `<div id="pickup-store" class="pickup-store-fixed">${h(storeName)}</div>`}
                     ${this.pendingError ? `<p class="pickup-alert error" role="alert">${h(this.pendingError)} <button type="button" class="pickup-retry" onclick="mobileApp.reload()">Reintentar</button></p>` : ''}
@@ -6137,7 +6138,7 @@
                     <ul class="pickup-compact-list" aria-live="polite">${this.pending.map((item, index) => `<li class="pickup-list-item">
                         <button type="button" class="pickup-list-button" onclick="mobileApp.openPickup(${index})" ${this.pendingBusy || this.readyBusyId ? 'disabled' : ''} aria-label="Ver detalles del retiro de la orden ${h(item.orderNumber)}">
                             <span class="pickup-list-main"><strong>Orden #${h(item.orderNumber)}</strong><span>${h(item.customerName)}</span><small>${h(item.pickupLocation?.name || 'Tienda sin asignar')} · ${h(new Date(item.createdAt).toLocaleDateString('es-EC'))}</small>${this.isPickupPreorder(item) ? `<small class="pickup-preorder-date">Retiro desde: ${h(this.pickupPreorderDate(item))} (Ecuador)</small>` : ''}</span>
-                            <span class="pickup-list-end"><span class="pickup-order-tags">${this.pickupPreorderBadge(item)}${item.deliveredQuantity > 0 ? `<span class="pickup-partial-badge">Retiro parcial · ${h(item.remainingQuantity)} pendientes</span>` : ''}<span class="pickup-state ${this.isPickupDateBlocked(item) ? 'waiting' : item.readyToDeliver ? 'ready' : 'waiting'}">${this.isPickupDateBlocked(item) ? 'Retiro bloqueado' : item.readyToDeliver ? 'Listo para Retiro' : 'En preparación'}</span></span><span class="material-icons" aria-hidden="true">chevron_right</span></span>
+                            <span class="pickup-list-end"><span class="pickup-order-tags">${this.pickupPreorderBadge(item)}${item.deliveredQuantity > 0 ? `<span class="pickup-partial-badge">Retiro parcial · ${h(item.remainingQuantity)} pendientes</span>` : ''}<span class="pickup-state ${this.isPickupDateBlocked(item) ? 'waiting' : item.readyToDeliver ? 'ready' : 'waiting'}">${this.isPickupDateBlocked(item) ? 'Retiro bloqueado' : item.operations?.some(op => op.state === 'ACTIVE' && op.kind === 'PARTIAL') ? 'Retiro parcial listo' : item.readyToDeliver ? 'Listo para Retiro' : 'En preparación'}</span></span><span class="material-icons" aria-hidden="true">chevron_right</span></span>
                         </button>
                         ${item.autoReadyAt || item.autoReadyConfirmedAt ? `<div class="pickup-deadline-row">${this.pickupDeadlineMarkup(item)}${item.canExtendAutoReady ? `<button type="button" class="pickup-secondary" onclick="mobileApp.extendPickupTime(${index})" ${this.pendingBusy || this.readyBusyId || this.extensionBusyId ? 'disabled' : ''} aria-label="Añadir más tiempo a la orden ${h(item.orderNumber)}"><span class="material-icons" aria-hidden="true">more_time</span>Añadir más tiempo</button>` : ''}</div>` : ''}
                     </li>`).join('')}</ul>
@@ -6148,10 +6149,23 @@
             this.updatePickupDeadlines();
         }
 
+        async visitHistory() {
+            if (window.PickupVisits) await window.PickupVisits.lookup(this.requestPickup.bind(this), h);
+        }
+
         async openPickup(index) {
             const item = this.pending[index];
             if (!item || this.pendingBusy || this.readyBusyId) return;
             const pickupDateBlocked = this.isPickupDateBlocked(item);
+            if (Array.isArray(item.operations) && !pickupDateBlocked) {
+                if (!window.PickupVisits) return Swal.fire('Actualiza la página para gestionar este retiro.');
+                const result = await window.PickupVisits.open(item, this.requestPickup.bind(this), h);
+                if (result) {
+                    this.success = result;
+                    await this.reload({ preservePosition: true });
+                }
+                return;
+            }
             const action = pickupDateBlocked ? null : item.readyToDeliver && item.hasPickupCode ? 'code' : item.canMarkReady ? 'ready' : null;
             const selectQuantities = action === 'code' && Number.isSafeInteger(item.pickupDeliveryVersion);
             const requestId = selectQuantities ? window.crypto.randomUUID() : null;
