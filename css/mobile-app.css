@@ -4005,16 +4005,52 @@ nav.fixed {
 .pv-rest{color:#952445;border:1px solid #e2b7c0;background:#fff7f9;padding:8px 12px;border-radius:10px;min-height:44px;margin:12px 0 0;width:100%;font-weight:600;cursor:pointer}
 .pv-counts input,.pv-code input{box-sizing:border-box;min-width:0}
 
-.pickup-uber-tag {
-    display: inline-flex;
+.pickup-uber-card {
+    display: grid;
+    gap: 5px;
+    width: 100%;
+    min-width: 0;
+    padding: 15px 16px;
+    border: 1px solid #090909;
+    border-radius: 14px;
+    background: #090909;
+    color: #fff;
+    line-height: 1.4;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    touch-action: manipulation;
+}
+.pickup-uber-card:hover { background: #171717; }
+.pickup-uber-card:active { background: #242424; }
+.pickup-uber-card:focus-visible { outline: 3px solid #d60050; outline-offset: 3px; }
+.pickup-uber-card:disabled { opacity: .65; cursor: wait; }
+.pickup-uber-heading, .pickup-uber-task {
+    display: flex;
     align-items: center;
-    padding: 4px 9px;
-    border-radius: 999px;
-    background: #19191c;
-    color: white;
-    font-size: 12px;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 16px;
     font-weight: 700;
 }
+.pickup-uber-heading { flex-wrap: wrap; }
+.pickup-uber-heading strong { font-size: 21px; letter-spacing: -.035em; }
+.pickup-uber-meta, .pickup-uber-card .pickup-deadline > small { color: #d4d4d8; font-size: 13px; }
+.pickup-uber-task { margin-top: 6px; }
+.pickup-uber-task .material-icons { font-size: 20px; }
+.pickup-uber-card .pickup-deadline, .pickup-uber-card .pickup-auto-confirmed {
+    margin-top: 8px;
+    padding-top: 10px;
+    border-top: 1px solid #444;
+    color: white;
+    font-size: 13px;
+}
+.pickup-uber-card .pickup-deadline-time > .material-icons,
+.pickup-uber-card .pickup-deadline-time > strong,
+.pickup-uber-card .pickup-auto-confirmed, .pickup-uber-task.is-ready { color: #86efc3; }
+.pickup-uber-card .is-due .pickup-deadline-time,
+.pickup-uber-card .is-due .pickup-deadline-time > strong,
+.pickup-uber-card .is-due .pickup-deadline-time > .material-icons { color: #ffd787; }
 .pickup-uber-instructions {
     display: grid;
     gap: 5px;
