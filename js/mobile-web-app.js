@@ -5808,12 +5808,27 @@
             await this.loadPending();
         }
 
-        renderPickupItems(items, selectQuantities = false) {
+        renderPickupItems(items, selectQuantities = false, uber = false) {
             return items.map((line, index) => {
                 const imageUrl = pickupImageUrl(line.imageUrl);
                 const thumbnail = imageUrl
                     ? `<button type="button" class="pickup-item-thumb" data-image-url="${h(imageUrl)}" data-image-title="${h(line.title)}" aria-label="Ampliar foto de ${h(line.title)}"><img src="${h(pickupThumbnailUrl(imageUrl))}" alt="" loading="lazy" width="48" height="48"></button>`
                     : '<span class="pickup-item-thumb pickup-item-thumb--empty" aria-label="Foto no disponible"><span class="material-icons" aria-hidden="true">image_not_supported</span></span>';
+                if (uber) {
+                    const labels = [line.variantTitle, line.presentacionLabel].filter(v => v && !/^default( title)?$/i.test(v));
+                    if (line.packFactor > 1) labels.push(line.packFactor * line.quantity + ' unidades');
+                    if (line.sku) labels.push('SKU ' + line.sku);
+                    const net = line.netPaidTotal ?? line.totalPrice;
+                    const perUnit = line.quantity > 1 && Number.isFinite(net) && Math.round(net * 100) % line.quantity === 0;
+                    return `<li class="pickup-item pickup-uber-product">${thumbnail}
+                        <span class="pickup-item-info"><strong>${h(line.title)}</strong>
+                            <small>${h([...new Set(labels)].join(' · '))}</small>
+                            ${!line.isGift && perUnit ? `<small>${this.uberMoney(net / line.quantity)} c/u</small>` : ''}
+                        </span>
+                        <span class="pickup-uber-price"><b>× ${h(line.quantity)}</b>
+                            ${line.isGift ? '<small class="is-gift">Obsequio</small>' : `<small>${this.uberMoney(net)}</small>`}
+                        </span></li>`;
+                }
                 return `<li class="pickup-item">${thumbnail}<span class="pickup-item-info"><strong>${h(line.title)}</strong>${line.variantTitle ? `<small>${h(line.variantTitle)}</small>` : ''}<small>SKU ${h(line.sku || '—')}${Number.isFinite(line.totalPrice) ? ' · $' + line.totalPrice.toFixed(2) : ''}</small>${Number.isInteger(line.deliveredQuantity) ? `<small>Entregado: ${h(line.deliveredQuantity)} · Pendiente: ${h(line.quantity)}</small>` : ''}</span>${selectQuantities ? `<label class="pickup-quantity" for="pickup-quantity-${index}"><span>Retirar hoy</span><input id="pickup-quantity-${index}" data-pickup-line="${h(line.id)}" type="number" inputmode="numeric" min="0" max="${h(line.quantity)}" step="1" value="${h(line.quantity)}" aria-label="Cantidad de ${h(line.title)} a retirar hoy" ${line.quantity === 0 ? 'disabled' : ''}></label>` : `<b>× ${h(line.quantity)}</b>`}</li>`;
             }).join('');
         }
@@ -6041,6 +6056,54 @@
             </div>`;
         }
 
+        uberMoney(value) {
+            return Number.isFinite(value) ? '$' + value.toFixed(2).replace('.', ',') : '—';
+        }
+
+        renderUberBilling(item) {
+            const pay = item.paymentDetails;
+            const discount = Number(item.totalDiscount || 0) + Number(item.paymentDiscountAmount || 0);
+            const field = (title, value, wide = false) => `<div${wide ? ' class="pickup-dialog-wide"' : ''}><dt>${h(title)}</dt><dd>${h(value || 'No registrado')}</dd></div>`;
+            const amountRow = (title, value) => `<div><dt>${h(title)}</dt><dd>${this.uberMoney(value)}</dd></div>`;
+            const reference = value => value ? '#' + value : 'No disponible';
+            const receipt = source => source === 'Comprobante' ? ' (comprobante)' : source === 'Banco' ? ' (banco)' : '';
+            const references = [];
+            if (pay?.method === 'payphone' || pay?.authorizationCode) {
+                references.push(field('Autorización', reference(pay.authorizationCode)));
+            }
+            if (pay?.method === 'paypal') references.push(field('Captura', reference(pay.captureId)));
+            if (pay?.method === 'bank_transfer') {
+                references.push(field('Depósito' + receipt(pay.numberSource), reference(pay.depositNumber)),
+                    field('Fecha de depósito' + receipt(pay.dateSource), pay.depositDate || 'No disponible'));
+            }
+            return `<dl class="pickup-uber-totals">
+                ${discount > 0 ? amountRow('Descuentos incluidos', discount) : ''}
+                ${Number.isFinite(item.totalTax) ? amountRow('IVA incluido', item.totalTax) : ''}
+                ${amountRow('Total cobrado', item.totalPrice)}
+            </dl>
+            ${item.refunded > 0 ? `<p class="pickup-pending-note">Devolución a saldo de ${this.uberMoney(item.refunded)}. Revisa el ajuste en PCGN.</p>` : ''}
+            <section class="pickup-uber-section">
+                <h3>Pago aprobado</h3>
+                <dl class="pickup-uber-fields pickup-uber-payment">
+                    ${pay?.walletApplied > 0 ? field('Saldo a favor', this.uberMoney(pay.walletApplied)) : ''}
+                    ${pay?.method === 'wallet' ? '' : field(pay?.label || 'Método de pago', pay ? this.uberMoney(pay.amount) : item.paymentMethod)}
+                    ${references.join('')}
+                </dl>
+            </section>
+            ${item.customerDetailsPending
+                ? '<p class="pickup-pending-note">Faltan datos para facturar. Actualiza la lista cuando el cliente los complete.</p>'
+                : `<details class="pickup-uber-section"${item.readyToDeliver ? '' : ' open'}>
+                    <summary>Datos para facturar</summary>
+                    <dl class="pickup-uber-fields">
+                        ${field('Nombre o razón social', item.billingName || item.customerName)}
+                        ${field('CI, RUC o pasaporte', item.billingDocument || item.idNumber)}
+                        ${field('Teléfono', item.phone)}
+                        ${field('Correo', item.email)}
+                        ${field('Dirección fiscal', item.billingAddress || 'No registrada', true)}
+                    </dl>
+                </details>`}`;
+        }
+
         renderUberPickupCard(item, index) {
             const ready = item.readyToDeliver;
             const title = ready ? 'Listo para el retiro' : item.customerDetailsPending ? 'Faltan datos del cliente' : 'Preparar y facturar';
@@ -6050,6 +6113,7 @@
                 <button type="button" class="pickup-uber-card" onclick="mobileApp.openPickup(${index})" ${this.pendingBusy || this.readyBusyId ? 'disabled' : ''}>
                     <span class="pickup-uber-heading"><strong>Uber</strong><span>Orden #${h(item.orderNumber)}</span></span>
                     <span class="pickup-uber-meta">${h(item.customerName)} · ${h(item.pickupLocation?.name || 'Tienda sin asignar')}</span>
+                    ${item.paymentDetails ? `<span class="pickup-uber-paid">${h(item.paymentDetails.label)}${item.paymentDetails.walletApplied && item.paymentDetails.method !== 'wallet' ? ' + saldo' : ''} · ${this.uberMoney(item.totalPrice)}</span>` : ''}
                     <span class="pickup-uber-task${ready ? ' is-ready' : ''}">${title}<span class="material-icons" aria-hidden="true">chevron_right</span></span>
                     <span class="pickup-uber-meta">${instruction}</span>
                     ${this.pickupDeadlineMarkup(item)}
@@ -6203,7 +6267,7 @@
                 }
                 return;
             }
-            const action = pickupDateBlocked ? null : item.readyToDeliver && item.hasPickupCode ? 'code' : item.canMarkReady ? 'ready' : null;
+            const action = pickupDateBlocked || (uber && item.customerDetailsPending) ? null : item.readyToDeliver && item.hasPickupCode ? 'code' : item.canMarkReady ? 'ready' : null;
             const fullUber = uber && action === 'code';
             const selectQuantities = !uber && action === 'code' && Number.isSafeInteger(item.pickupDeliveryVersion);
             const requestId = selectQuantities || fullUber ? window.crypto.randomUUID() : null;
@@ -6215,9 +6279,6 @@
                     <p><span class="pickup-state ${pickupDateBlocked ? 'waiting' : item.readyToDeliver ? 'ready' : 'waiting'}">${pickupDateBlocked ? 'Retiro bloqueado hasta la fecha de precompra' : item.readyToDeliver ? 'Lista para entregar' : 'En preparación'}</span></p>
                     ${uber ? `<div class="pickup-uber-instructions"><strong>Uber Express · Motorizado Uber</strong>
                         <span>${item.readyToDeliver ? 'Pide el código al motorizado y entrega el pedido completo.' : item.customerDetailsPending ? 'Separa los productos mientras el cliente completa sus datos.' : 'Prepara todo y factura en PCGN. Al marcar «Listo para el retiro» confirmas la facturación y avisamos al cliente.'}</span>
-                        <span>Pagado $${Number(item.totalPrice).toFixed(2)}${item.totalDiscount ? ' · Descuento $' + Number(item.totalDiscount).toFixed(2) : ''}</span>
-                        ${!item.readyToDeliver && item.billingName ? `<span>Facturar a ${h(item.billingName)}</span>` : ''}
-                        ${!item.readyToDeliver && item.billingAddress ? `<span>${h(item.billingAddress)}</span>` : ''}
                         ${item.storeWhatsAppMissing ? '<strong>Falta configurar el WhatsApp del local.</strong>' : ''}
                     </div>` : ''}
                     ${this.pickupPreorderNotice(item)}
@@ -6226,9 +6287,10 @@
                         <input id="pickup-dialog-code-input" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" placeholder="Ej. QGC7" aria-describedby="pickup-dialog-code-hint" oninput="this.value = this.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4)">
                         <p id="pickup-dialog-code-hint">Ingresa el código de este pedido solo cuando lo vayas a entregar.</p>
                     </div>` : ''}
-                    <dl class="pickup-details"><div><dt>Documento</dt><dd>${h(item.idNumber || 'No registrado')}</dd></div><div><dt>Teléfono</dt><dd>${h(item.phone || 'No registrado')}</dd></div><div class="pickup-detail-email"><dt>Correo</dt><dd>${h(item.email || 'No registrado')}</dd></div><div><dt>Pago</dt><dd>${h(item.financialStatus === 'PAID' ? 'Pagado' : item.paymentMethod === 'cash_on_delivery' ? 'Cobrar al entregar' : 'Pendiente')}</dd></div>${item.authorizedPerson ? `<div class="pickup-dialog-wide"><dt>Persona autorizada</dt><dd>${h(item.authorizedPerson)}</dd></div>` : ''}</dl>
-                    <h3 class="pickup-items-title">${pickupDateBlocked ? 'Productos para separar' : 'Productos a entregar'}</h3>${selectQuantities ? '<p class="pickup-quantity-hint">Ajusta las cantidades a retirar hoy. Usa 0 para dejar un producto pendiente.</p>' : ''}<ul class="pickup-items">${this.renderPickupItems(item.items, selectQuantities)}</ul>${selectQuantities ? '<p class="pickup-selection-summary" data-pickup-selection-summary role="status" aria-live="polite"></p>' : ''}
-                    ${action === 'code' ? `<label class="pickup-check"><input id="pickup-dialog-verified" type="checkbox"><span>${uber ? 'Verifiqué al motorizado y todos los productos del pedido.' : 'Verifiqué la identidad de quien retira y los productos del pedido.'}</span></label>` : pickupDateBlocked || action ? '' : !item.readyToDeliver ? `<p class="pickup-pending-note">${h(item.blockReason || 'El pedido todavía no está listo para retiro.')}</p>` : '<p class="pickup-pending-note">Este pedido no tiene código de retiro emitido.</p>'}
+                    ${uber ? '' : `<dl class="pickup-details"><div><dt>Documento</dt><dd>${h(item.idNumber || 'No registrado')}</dd></div><div><dt>Teléfono</dt><dd>${h(item.phone || 'No registrado')}</dd></div><div class="pickup-detail-email"><dt>Correo</dt><dd>${h(item.email || 'No registrado')}</dd></div><div><dt>Pago</dt><dd>${h(item.financialStatus === 'PAID' ? 'Pagado' : item.paymentMethod === 'cash_on_delivery' ? 'Cobrar al entregar' : 'Pendiente')}</dd></div>${item.authorizedPerson ? `<div class="pickup-dialog-wide"><dt>Persona autorizada</dt><dd>${h(item.authorizedPerson)}</dd></div>` : ''}</dl>`}
+                    <h3 class="pickup-items-title">${pickupDateBlocked || (uber && !item.readyToDeliver) ? 'Productos para separar' : 'Productos a entregar'}</h3>${selectQuantities ? '<p class="pickup-quantity-hint">Ajusta las cantidades a retirar hoy. Usa 0 para dejar un producto pendiente.</p>' : ''}<ul class="pickup-items">${this.renderPickupItems(item.items, selectQuantities, uber)}</ul>${selectQuantities ? '<p class="pickup-selection-summary" data-pickup-selection-summary role="status" aria-live="polite"></p>' : ''}
+                    ${uber ? this.renderUberBilling(item) : ''}
+                    ${action === 'code' ? `<label class="pickup-check"><input id="pickup-dialog-verified" type="checkbox"><span>${uber ? 'Verifiqué al motorizado y todos los productos del pedido.' : 'Verifiqué la identidad de quien retira y los productos del pedido.'}</span></label>` : pickupDateBlocked || action || (uber && item.customerDetailsPending) ? '' : !item.readyToDeliver ? `<p class="pickup-pending-note">${h(item.blockReason || 'El pedido todavía no está listo para retiro.')}</p>` : '<p class="pickup-pending-note">Este pedido no tiene código de retiro emitido.</p>'}
                 </div>`,
                 customClass: { popup: 'pickup-order-dialog' },
                 showCloseButton: true, showCancelButton: true, showConfirmButton: Boolean(action),

@@ -4053,6 +4053,7 @@ nav.fixed {
 .pickup-uber-card .is-due .pickup-deadline-time > .material-icons { color: #ffd787; }
 .pickup-uber-instructions {
     display: grid;
+    margin-top: 12px;
     gap: 5px;
     padding: 12px 14px;
     border-radius: 14px;
@@ -4063,3 +4064,40 @@ nav.fixed {
     overflow-wrap: anywhere;
 }
 .pickup-uber-instructions strong { color: #9e244c; }
+.pickup-uber-paid { font-size: 14px; font-weight: 700; color: #86efc3; }
+.pickup-order-dialog .pickup-uber-product small { font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
+.pickup-uber-price { flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+.pickup-order-dialog .pickup-uber-price small { font-size: 13px; font-weight: 700; color: var(--app-ink); }
+.pickup-order-dialog .pickup-uber-price .is-gift { color: #096447; }
+.pickup-uber-totals { display: grid; gap: 4px; margin: 12px 0 16px; font-size: 13px; }
+.pickup-uber-totals > div { display: flex; justify-content: space-between; gap: 8px; }
+.pickup-uber-totals dd { margin: 0; font-variant-numeric: tabular-nums; }
+.pickup-uber-totals > div:last-child { font-size: 16px; font-weight: 800; color: var(--app-ink); }
+.pickup-uber-section {
+    margin: 12px 0;
+    border: 1px solid var(--app-border);
+    border-radius: 12px;
+    text-align: left;
+    color: var(--app-ink);
+}
+.pickup-uber-section h3, .pickup-uber-section summary {
+    box-sizing: border-box;
+    min-height: 48px;
+    padding: 12px 14px;
+    font-size: 15px;
+    font-weight: 750;
+}
+.pickup-uber-section h3 { color: #096447; }
+.pickup-uber-section summary { list-style: disclosure-closed inside; cursor: pointer; }
+.pickup-uber-section[open] summary { list-style-type: disclosure-open; }
+.pickup-uber-section summary:focus-visible { outline: 3px solid #9e244c; border-radius: 12px; }
+.pickup-uber-section summary:hover, .pickup-uber-section summary:active { background: var(--app-surface-soft); border-radius: 12px; }
+.pickup-uber-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; padding: 0 14px 14px; }
+.pickup-uber-fields dt { font-size: 12px; color: #475569; }
+.pickup-uber-fields dd { font-size: 14px; margin: 2px 0 0; font-weight: 650; overflow-wrap: anywhere; user-select: text; }
+@media (max-width: 480px) {
+    .pickup-uber-fields { grid-template-columns: minmax(0,1fr); gap: 8px; }
+}
+@media (min-width: 640px) {
+    .pickup-uber-payment { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
+}

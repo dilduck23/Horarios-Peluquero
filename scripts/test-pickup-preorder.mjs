@@ -194,3 +194,57 @@ test('El código de Uber confirma solo el pedido completo con obsequios', async 
     await f.modal().preConfirm();
     assert.deepEqual(payload[3].items,[{lineItemId:'a',quantity:2},{lineItemId:'b',quantity:1}]);
 });
+
+test('Uber muestra el método y el total en la tarjeta y reserva el detalle para la tienda al abrir', async () => {
+    const f = uberView({
+        billingName:'Salón <Ejemplo>', billingDocument:'0012345678001', idNumber:'OTRO-DOCUMENTO',
+        phone:'0900000000', email:'sala@example.invalid', billingAddress:'Av. Ejemplo 123',
+        paymentDetails:{method:'payphone',label:'PayPhone',amount:10,authorizationCode:'000719'},
+        totalTax:1.3, totalDiscount:1.5, paymentDiscountAmount:0.5,
+        items:[{title:'Tinte',sku:'P1',quantity:2,variantTitle:'Caja x6',presentacionLabel:'Caja x6',packFactor:6,netPaidTotal:10,totalPrice:12},
+            {title:'Oxigenta',sku:'G1',quantity:2,isGift:true,netPaidTotal:0}],
+    });
+    f.app.render();
+    assert.match(f.markup(),/PayPhone · \$10,00/);
+    assert.doesNotMatch(f.markup(),/000719|0012345678001|Salón|OTRO-DOCUMENTO/);
+    await f.app.openPickup(0);
+    const {html} = f.modal();
+    assert.match(html,/Caja x6 · 12 unidades · SKU P1/);
+    assert.match(html,/\$5,00 c\/u/);
+    assert.match(html,/Obsequio/);
+    assert.match(html,/Descuentos incluidos<\/dt><dd>\$2,00/);
+    assert.match(html,/IVA incluido<\/dt><dd>\$1,30/);
+    assert.match(html,/Autorización<\/dt><dd>#000719/);
+    assert.match(html,/Salón &lt;Ejemplo&gt;/);
+    assert.match(html,/0012345678001/);
+    assert.match(html,/sala@example.invalid/);
+    assert.match(html,/Av. Ejemplo 123/);
+    assert.doesNotMatch(html,/OTRO-DOCUMENTO|\$12,00|<Ejemplo>/);
+    assert.equal(f.modal().confirmButtonText,'Listo para el retiro');
+});
+
+test('Uber distingue el saldo, la captura PayPal y la referencia del depósito sin inventar una autorización', async () => {
+    const f=uberView({ paymentDetails:{method:'paypal',label:'PayPal',amount:8,walletApplied:2,captureId:'CAP-012'},
+        readyToDeliver:true,canMarkReady:false,hasPickupCode:true });
+    await f.app.openPickup(0);
+    assert.match(f.modal().html,/Captura<\/dt><dd>#CAP-012/);
+    assert.match(f.modal().html,/Saldo a favor<\/dt><dd>\$2,00/);
+    assert.doesNotMatch(f.modal().html,/Autorización|<details [^>]+ open>/);
+    f.app.pending[0].paymentDetails={method:'bank_transfer',label:'Transferencia bancaria',amount:10,
+        depositNumber:'001234',depositDate:'23/12/2026',numberSource:'Banco',dateSource:'Comprobante'};
+    await f.app.openPickup(0);
+    assert.match(f.modal().html,/Depósito \(banco\)<\/dt><dd>#001234/);
+    assert.match(f.modal().html,/Fecha de depósito \(comprobante\)<\/dt><dd>23\/12\/2026/);
+    assert.match(f.modal().html,/Dirección fiscal<\/dt><dd>No registrada/);
+});
+
+test('Con datos pendientes muestra productos y pago sin habilitar la entrega ni revelar datos provisionales', async () => {
+    const f=uberView({customerDetailsPending:true,canMarkReady:true,billingName:'PROVISIONAL',idNumber:'PROVISIONAL',
+        paymentDetails:{method:'payphone',label:'PayPhone',amount:10,authorizationCode:null}});
+    await f.app.openPickup(0);
+    assert.equal(f.modal().showConfirmButton,false);
+    assert.match(f.modal().html,/Faltan datos para facturar/);
+    assert.match(f.modal().html,/No disponible/);
+    assert.match(f.modal().html,/Champú/);
+    assert.doesNotMatch(f.modal().html,/PROVISIONAL|<summary>Datos para facturar/);
+});
