@@ -131,3 +131,54 @@ test('verification submits selected quantities, the snapshot version and a stabl
     assert.deepEqual(requests[1], requests[0]);
     assert.equal(f.app.pending[0].items[0].quantity, 3);
 });
+
+function uberView(extra={}) {
+    const f = view();
+    Object.assign(f.app.pending[0], {
+        deliveryMethod: 'uber', authorizedPerson: 'Motorizado Uber', pickupDeliveryVersion: 0,
+        pickupDateBlocked: false, isPreorder: false, fulfillmentNotBefore: null, totalPrice: 10,
+        canRecordInvoice: true, invoicePending: true, canMarkReady: false, readyToDeliver: false,
+        autoReadyAt: '2026-11-24T15:30Z', uberOpen: true, uberRemainingMs: 1800000,
+        receivedAt: Date.parse('2026-11-24T15:00Z'), uberShiftEnd: '2026-11-24T22:30Z',
+        items: [{id:'a',title:'Champú',quantity:2,totalPrice:10},{id:'b',title:'Obsequio',quantity:1,totalPrice:0}],
+        ...extra,
+    });
+    return f;
+}
+
+test('Uber Express identifica al motorizado y solicita la factura antes del retiro', async () => {
+    const f=uberView({ billingName: 'Tienda <prueba>', storeWhatsAppMissing: true });
+    f.app.render();
+    assert.match(f.markup(),/Uber Express/);
+    assert.match(f.markup(),/Por facturar/);
+    assert.match(f.markup(),/data-uber-remaining="1800000"/);
+    assert.doesNotMatch(f.markup(),/Añadir más tiempo/);
+    await f.app.openPickup(0);
+    assert.equal(f.modal().confirmButtonText,'Registrar factura emitida');
+    assert.match(f.modal().html,/Motorizado Uber/);
+    assert.match(f.modal().html,/Falta configurar el WhatsApp/);
+    assert.match(f.modal().html,/Tienda &lt;prueba&gt;/);
+    assert.doesNotMatch(f.modal().html,/data-pickup-line|id="pickup-dialog-code-input"/);
+});
+
+test('Uber permite marcar listo después de facturar y bloquea la acción fuera de horario', async () => {
+    const f=uberView({ invoicePending:false, canRecordInvoice:false, canMarkReady:true });
+    await f.app.openPickup(0);
+    assert.equal(f.modal().confirmButtonText,'Listo para el retiro');
+    Object.assign(f.app.pending[0],{canMarkReady:false,uberOpen:false});
+    await f.app.openPickup(0);
+    assert.equal(f.modal().showConfirmButton,false);
+    assert.match(f.modal().html,/data-end="0"/);
+});
+
+test('El código de Uber confirma solo el pedido completo con obsequios', async () => {
+    const f=uberView({ invoicePending:false, canRecordInvoice:false, readyToDeliver:true, hasPickupCode:true, autoReadyAt:null });
+    await f.app.openPickup(0);
+    assert.match(f.modal().html,/Código que presenta el motorizado/);
+    assert.doesNotMatch(f.modal().html,/data-pickup-line|Retirar hoy/);
+    f.setPopup({ querySelector: selector => selector === '#pickup-dialog-code-input' ? {value:'B3S2'} : {checked:true} });
+    let payload;
+    f.app.requestPickup = async (...args) => {payload=JSON.parse(JSON.stringify(args));};
+    await f.modal().preConfirm();
+    assert.deepEqual(payload[3].items,[{lineItemId:'a',quantity:2},{lineItemId:'b',quantity:1}]);
+});

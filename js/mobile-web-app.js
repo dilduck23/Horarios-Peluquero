@@ -5814,7 +5814,7 @@
                 const thumbnail = imageUrl
                     ? `<button type="button" class="pickup-item-thumb" data-image-url="${h(imageUrl)}" data-image-title="${h(line.title)}" aria-label="Ampliar foto de ${h(line.title)}"><img src="${h(pickupThumbnailUrl(imageUrl))}" alt="" loading="lazy" width="48" height="48"></button>`
                     : '<span class="pickup-item-thumb pickup-item-thumb--empty" aria-label="Foto no disponible"><span class="material-icons" aria-hidden="true">image_not_supported</span></span>';
-                return `<li class="pickup-item">${thumbnail}<span class="pickup-item-info"><strong>${h(line.title)}</strong>${line.variantTitle ? `<small>${h(line.variantTitle)}</small>` : ''}<small>SKU ${h(line.sku || '—')}</small>${Number.isInteger(line.deliveredQuantity) ? `<small>Entregado: ${h(line.deliveredQuantity)} · Pendiente: ${h(line.quantity)}</small>` : ''}</span>${selectQuantities ? `<label class="pickup-quantity" for="pickup-quantity-${index}"><span>Retirar hoy</span><input id="pickup-quantity-${index}" data-pickup-line="${h(line.id)}" type="number" inputmode="numeric" min="0" max="${h(line.quantity)}" step="1" value="${h(line.quantity)}" aria-label="Cantidad de ${h(line.title)} a retirar hoy" ${line.quantity === 0 ? 'disabled' : ''}></label>` : `<b>× ${h(line.quantity)}</b>`}</li>`;
+                return `<li class="pickup-item">${thumbnail}<span class="pickup-item-info"><strong>${h(line.title)}</strong>${line.variantTitle ? `<small>${h(line.variantTitle)}</small>` : ''}<small>SKU ${h(line.sku || '—')}${Number.isFinite(line.totalPrice) ? ' · $' + line.totalPrice.toFixed(2) : ''}</small>${Number.isInteger(line.deliveredQuantity) ? `<small>Entregado: ${h(line.deliveredQuantity)} · Pendiente: ${h(line.quantity)}</small>` : ''}</span>${selectQuantities ? `<label class="pickup-quantity" for="pickup-quantity-${index}"><span>Retirar hoy</span><input id="pickup-quantity-${index}" data-pickup-line="${h(line.id)}" type="number" inputmode="numeric" min="0" max="${h(line.quantity)}" step="1" value="${h(line.quantity)}" aria-label="Cantidad de ${h(line.title)} a retirar hoy" ${line.quantity === 0 ? 'disabled' : ''}></label>` : `<b>× ${h(line.quantity)}</b>`}</li>`;
             }).join('');
         }
 
@@ -5922,7 +5922,9 @@
                 const serverTime = Date.parse(result.data.serverTime);
                 if (Number.isFinite(serverTime)) this.pickupClockOffsetMs = serverTime - (requestStartedAt + Date.now()) / 2;
                 this.nextDeadlineRefreshAt = Date.now() + 60_000;
-                this.pending = result.data.orders || [];
+                this.pending = (result.data.orders || []).map(item => ({
+                    ...item, receivedAt: Number.isFinite(serverTime) ? serverTime : Date.now(),
+                }));
                 this.shipments = result.data.shipments || [];
                 this.shipmentTotal = result.data.shipmentTotal || 0;
                 this.shipmentPage = result.data.shipmentPage || 1;
@@ -6044,6 +6046,11 @@
             const deadline = Date.parse(item.autoReadyAt);
             if (!Number.isFinite(deadline)) return '';
             const date = new Date(deadline).toLocaleString('es-EC', { timeZone: 'America/Guayaquil', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+            if (item.deliveryMethod === 'uber') {
+                return `<span class="pickup-deadline" data-pickup-deadline="${h(new Date(deadline).toISOString())}" data-uber-remaining="${Number(item.uberRemainingMs)}" data-loaded="${Number(item.receivedAt)}" data-end="${item.uberOpen ? Date.parse(item.uberShiftEnd) : 0}" data-invoice="${item.invoicePending ? 'pending' : 'done'}">
+                    <span class="pickup-deadline-time"><span class="material-icons" aria-hidden="true">schedule</span><span data-countdown-label>Preparar y facturar</span> <strong data-countdown-value></strong></span>
+                    <small>Plazo Uber · ${h(date)} (Ecuador)</small></span>`;
+            }
             return `<span class="pickup-deadline" data-pickup-deadline="${h(new Date(deadline).toISOString())}"><span class="pickup-deadline-time"><span class="material-icons" aria-hidden="true">schedule</span><span data-countdown-label>Auto-confirmación en</span> <strong data-countdown-value>Calculando…</strong></span><small>Listo para Retiro: ${h(date)} · Ecuador</small></span>`;
         }
 
@@ -6053,6 +6060,19 @@
             document.querySelectorAll('[data-pickup-deadline]').forEach((node) => {
                 const deadline = Date.parse(node.dataset.pickupDeadline);
                 if (!Number.isFinite(deadline)) return;
+                if (node.dataset.uberRemaining !== undefined) {
+                    const end = Number(node.dataset.end);
+                    const elapsed = Math.max(0, Math.min(end, now) - Number(node.dataset.loaded));
+                    const seconds = Math.max(0, Math.ceil((Number(node.dataset.uberRemaining) - elapsed) / 1000));
+                    const pending = node.dataset.invoice === 'pending';
+                    const due = now >= deadline;
+                    node.querySelector('[data-countdown-label]').textContent = due
+                        ? pending ? 'Plazo vencido · Falta factura' : 'Plazo cumplido · Actualizando'
+                        : now >= end ? 'En pausa · Fuera de horario Uber' : pending ? 'Preparar y facturar en' : 'Auto-confirmación en';
+                    node.querySelector('[data-countdown-value]').textContent = due ? '' : `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+                    node.classList.toggle('is-due', due || seconds <= 300);
+                    return;
+                }
                 let cursor = now;
                 let remaining = 0;
                 while (cursor < deadline) {
@@ -6070,7 +6090,7 @@
                 node.querySelector('[data-countdown-label]').textContent = due ? 'Plazo cumplido · esperando confirmación' : paused ? 'Pausado por fin de semana' : 'Auto-confirmación en';
                 node.classList.toggle('is-due', due);
             });
-            if (Date.now() >= this.nextDeadlineRefreshAt && this.pending.some((item) => item.autoReadyAt)
+            if (Date.now() >= this.nextDeadlineRefreshAt && !document.hidden
                 && !this.pendingBusy && !this.readyBusyId && !this.extensionBusyId && !Swal.isVisible()) {
                 this.nextDeadlineRefreshAt = Date.now() + 60_000;
                 this.reload({ preservePosition: true });
@@ -6133,12 +6153,12 @@
                     ${this.canChoosePickupStore ? `<select id="pickup-store" class="pickup-store-select" onchange="mobileApp.changePickupStore(this.value)" ${this.pendingBusy ? 'disabled' : ''}><option value="all" ${this.pendingLocationId === 'all' ? 'selected' : ''}>Todas las tiendas</option>${this.pendingLocations.map((location) => `<option value="${h(location.id)}" ${location.id === this.pendingLocationId ? 'selected' : ''}>${h(location.name)}</option>`).join('')}</select>` : `<div id="pickup-store" class="pickup-store-fixed">${h(storeName)}</div>`}
                     ${this.pendingError ? `<p class="pickup-alert error" role="alert">${h(this.pendingError)} <button type="button" class="pickup-retry" onclick="mobileApp.reload()">Reintentar</button></p>` : ''}
                     ${this.readyMessage ? `<p class="pickup-alert success" role="status">${h(this.readyMessage)}</p>` : ''}
-                    <p class="pickup-deadline-help">Auto-confirmación tras 48 horas desde la creación, sin contar sábados ni domingos. Se confirma y envía el aviso de lunes a viernes, de 10:00 a 17:30 (Ecuador). Si vence fuera de ese horario, pasa a la próxima apertura a las 10:00. Puedes ampliar el plazo antes de la confirmación.</p>
+                    <p class="pickup-deadline-help">Uber Express · Prepara y factura en 30 minutos de atención Uber. Los retiros regulares conservan su plazo de 48 horas de lunes a viernes.</p>
                     ${!this.pendingBusy && !this.pendingError && !this.pending.length ? '<p class="pickup-empty">No hay retiros pendientes en esta tienda.</p>' : ''}
                     <ul class="pickup-compact-list" aria-live="polite">${this.pending.map((item, index) => `<li class="pickup-list-item">
                         <button type="button" class="pickup-list-button" onclick="mobileApp.openPickup(${index})" ${this.pendingBusy || this.readyBusyId ? 'disabled' : ''} aria-label="Ver detalles del retiro de la orden ${h(item.orderNumber)}">
                             <span class="pickup-list-main"><strong>Orden #${h(item.orderNumber)}</strong><span>${h(item.customerName)}</span><small>${h(item.pickupLocation?.name || 'Tienda sin asignar')} · ${h(new Date(item.createdAt).toLocaleDateString('es-EC'))}</small>${this.isPickupPreorder(item) ? `<small class="pickup-preorder-date">Retiro desde: ${h(this.pickupPreorderDate(item))} (Ecuador)</small>` : ''}</span>
-                            <span class="pickup-list-end"><span class="pickup-order-tags">${this.pickupPreorderBadge(item)}${item.deliveredQuantity > 0 ? `<span class="pickup-partial-badge">Retiro parcial · ${h(item.remainingQuantity)} pendientes</span>` : ''}<span class="pickup-state ${this.isPickupDateBlocked(item) ? 'waiting' : item.readyToDeliver ? 'ready' : 'waiting'}">${this.isPickupDateBlocked(item) ? 'Retiro bloqueado' : item.operations?.some(op => op.state === 'ACTIVE' && op.kind === 'PARTIAL') ? 'Retiro parcial listo' : item.readyToDeliver ? 'Listo para Retiro' : 'En preparación'}</span></span><span class="material-icons" aria-hidden="true">chevron_right</span></span>
+                            <span class="pickup-list-end"><span class="pickup-order-tags">${item.deliveryMethod === 'uber' ? '<span class="pickup-uber-tag">Uber Express</span>' : ''}${this.pickupPreorderBadge(item)}${item.deliveredQuantity > 0 ? `<span class="pickup-partial-badge">Retiro parcial · ${h(item.remainingQuantity)} pendientes</span>` : ''}<span class="pickup-state ${this.isPickupDateBlocked(item) ? 'waiting' : item.readyToDeliver ? 'ready' : 'waiting'}">${this.isPickupDateBlocked(item) ? 'Retiro bloqueado' : item.operations?.some(op => op.state === 'ACTIVE' && op.kind === 'PARTIAL') ? 'Retiro parcial listo' : item.readyToDeliver ? 'Listo para Retiro' : item.customerDetailsPending ? 'Faltan datos' : item.invoicePending ? 'Por facturar' : 'En preparación'}</span></span><span class="material-icons" aria-hidden="true">chevron_right</span></span>
                         </button>
                         ${item.autoReadyAt || item.autoReadyConfirmedAt ? `<div class="pickup-deadline-row">${this.pickupDeadlineMarkup(item)}${item.canExtendAutoReady ? `<button type="button" class="pickup-secondary" onclick="mobileApp.extendPickupTime(${index})" ${this.pendingBusy || this.readyBusyId || this.extensionBusyId ? 'disabled' : ''} aria-label="Añadir más tiempo a la orden ${h(item.orderNumber)}"><span class="material-icons" aria-hidden="true">more_time</span>Añadir más tiempo</button>` : ''}</div>` : ''}
                     </li>`).join('')}</ul>
@@ -6157,7 +6177,8 @@
             const item = this.pending[index];
             if (!item || this.pendingBusy || this.readyBusyId) return;
             const pickupDateBlocked = this.isPickupDateBlocked(item);
-            if (Array.isArray(item.operations) && !pickupDateBlocked) {
+            const uber = item.deliveryMethod === 'uber';
+            if (!uber && Array.isArray(item.operations) && !pickupDateBlocked) {
                 if (!window.PickupVisits) return Swal.fire('Actualiza la página para gestionar este retiro.');
                 const result = await window.PickupVisits.open(item, this.requestPickup.bind(this), h);
                 if (result) {
@@ -6166,28 +6187,36 @@
                 }
                 return;
             }
-            const action = pickupDateBlocked ? null : item.readyToDeliver && item.hasPickupCode ? 'code' : item.canMarkReady ? 'ready' : null;
-            const selectQuantities = action === 'code' && Number.isSafeInteger(item.pickupDeliveryVersion);
-            const requestId = selectQuantities ? window.crypto.randomUUID() : null;
+            const action = pickupDateBlocked ? null : uber && item.canRecordInvoice ? 'invoice' : item.readyToDeliver && item.hasPickupCode ? 'code' : item.canMarkReady ? 'ready' : null;
+            const fullUber = uber && action === 'code';
+            const selectQuantities = !uber && action === 'code' && Number.isSafeInteger(item.pickupDeliveryVersion);
+            const requestId = selectQuantities || fullUber ? window.crypto.randomUUID() : null;
             const result = await Swal.fire({
                 title: `Retiro · Orden #${h(item.orderNumber)}`,
                 html: `<div class="pickup-dialog-content">
                     <p class="pickup-dialog-customer">${h(item.customerName)}</p>
                     <p class="pickup-dialog-meta">${h(item.pickupLocation?.name || 'Tienda sin asignar')} · ${h(new Date(item.createdAt).toLocaleDateString('es-EC'))}</p>
                     <p><span class="pickup-state ${pickupDateBlocked ? 'waiting' : item.readyToDeliver ? 'ready' : 'waiting'}">${pickupDateBlocked ? 'Retiro bloqueado hasta la fecha de precompra' : item.readyToDeliver ? 'Lista para entregar' : 'En preparación'}</span></p>
+                    ${uber ? `<div class="pickup-uber-instructions"><strong>Uber Express · Motorizado Uber</strong>
+                        <span>${item.readyToDeliver ? 'Pide el código al motorizado y entrega el pedido completo.' : item.customerDetailsPending ? 'Separa los productos mientras el cliente completa sus datos.' : 'Arma el pedido completo y factura en el ERP. Registra la factura aquí y marca el pedido listo.'}</span>
+                        <span>${item.invoicePending ? 'Factura pendiente' : 'Factura registrada'} · Pagado $${Number(item.totalPrice).toFixed(2)}${item.totalDiscount ? ' · Descuento $' + Number(item.totalDiscount).toFixed(2) : ''}</span>
+                        ${item.billingName ? `<span>Facturar a ${h(item.billingName)}</span>` : ''}
+                        ${item.billingAddress ? `<span>${h(item.billingAddress)}</span>` : ''}
+                        ${item.storeWhatsAppMissing ? '<strong>Falta configurar el WhatsApp del local.</strong>' : ''}
+                    </div>` : ''}
                     ${this.pickupPreorderNotice(item)}
                     ${this.pickupDeadlineMarkup(item)}
-                    ${action === 'code' ? `<div class="pickup-dialog-code"><label class="pickup-label" for="pickup-dialog-code-input">Código de retiro del cliente</label>
+                    ${action === 'code' ? `<div class="pickup-dialog-code"><label class="pickup-label" for="pickup-dialog-code-input">${uber ? 'Código que presenta el motorizado' : 'Código de retiro del cliente'}</label>
                         <input id="pickup-dialog-code-input" type="text" maxlength="4" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text" placeholder="Ej. QGC7" aria-describedby="pickup-dialog-code-hint" oninput="this.value = this.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4)">
                         <p id="pickup-dialog-code-hint">Ingresa el código de este pedido solo cuando lo vayas a entregar.</p>
                     </div>` : ''}
                     <dl class="pickup-details"><div><dt>Documento</dt><dd>${h(item.idNumber || 'No registrado')}</dd></div><div><dt>Teléfono</dt><dd>${h(item.phone || 'No registrado')}</dd></div><div class="pickup-detail-email"><dt>Correo</dt><dd>${h(item.email || 'No registrado')}</dd></div><div><dt>Pago</dt><dd>${h(item.financialStatus === 'PAID' ? 'Pagado' : item.paymentMethod === 'cash_on_delivery' ? 'Cobrar al entregar' : 'Pendiente')}</dd></div>${item.authorizedPerson ? `<div class="pickup-dialog-wide"><dt>Persona autorizada</dt><dd>${h(item.authorizedPerson)}</dd></div>` : ''}</dl>
                     <h3 class="pickup-items-title">${pickupDateBlocked ? 'Productos para separar' : 'Productos a entregar'}</h3>${selectQuantities ? '<p class="pickup-quantity-hint">Ajusta las cantidades a retirar hoy. Usa 0 para dejar un producto pendiente.</p>' : ''}<ul class="pickup-items">${this.renderPickupItems(item.items, selectQuantities)}</ul>${selectQuantities ? '<p class="pickup-selection-summary" data-pickup-selection-summary role="status" aria-live="polite"></p>' : ''}
-                    ${action === 'code' ? '<label class="pickup-check"><input id="pickup-dialog-verified" type="checkbox"><span>Verifiqué la identidad de quien retira y los productos del pedido.</span></label>' : pickupDateBlocked ? '' : !item.readyToDeliver ? `<p class="pickup-pending-note">${h(item.blockReason || 'El pedido todavía no está listo para retiro.')}</p>` : '<p class="pickup-pending-note">Este pedido no tiene código de retiro emitido.</p>'}
+                    ${action === 'code' ? `<label class="pickup-check"><input id="pickup-dialog-verified" type="checkbox"><span>${uber ? 'Verifiqué al motorizado y todos los productos del pedido.' : 'Verifiqué la identidad de quien retira y los productos del pedido.'}</span></label>` : pickupDateBlocked || action ? '' : !item.readyToDeliver ? `<p class="pickup-pending-note">${h(item.blockReason || 'El pedido todavía no está listo para retiro.')}</p>` : '<p class="pickup-pending-note">Este pedido no tiene código de retiro emitido.</p>'}
                 </div>`,
                 customClass: { popup: 'pickup-order-dialog' },
                 showCloseButton: true, showCancelButton: true, showConfirmButton: Boolean(action),
-                confirmButtonText: action === 'ready' ? 'Listo para el retiro' : selectQuantities ? 'Verificar y registrar retiro' : 'Verificar y entregar',
+                confirmButtonText: action === 'invoice' ? 'Registrar factura emitida' : action === 'ready' ? 'Listo para el retiro' : selectQuantities ? 'Verificar y registrar retiro' : 'Verificar y entregar',
                 cancelButtonText: 'Cerrar', focusConfirm: false,
                 showLoaderOnConfirm: action === 'code',
                 allowOutsideClick: () => !Swal.isLoading(),
@@ -6221,7 +6250,11 @@
                         return false;
                     }
                     try {
-                        const selection = selectQuantities ? { items: this.pickupSelection(popup, item.items), requestId, expectedVersion: item.pickupDeliveryVersion } : undefined;
+                        const selection = selectQuantities || fullUber ? {
+                            items: fullUber ? item.items.filter(line => line.quantity > 0).map(line => ({ lineItemId: line.id, quantity: line.quantity }))
+                                : this.pickupSelection(popup, item.items),
+                            requestId, expectedVersion: item.pickupDeliveryVersion,
+                        } : undefined;
                         return await this.requestPickup('confirm', item.id, code, selection);
                     } catch (error) {
                         Swal.showValidationMessage(error.message || 'No se pudo confirmar la entrega.');
@@ -6230,6 +6263,7 @@
                 } } : {})
             });
             if (!result.isConfirmed) return;
+            if (action === 'invoice') await this.recordUberInvoice(item);
             if (action === 'ready') await this.markPickupReady(index);
             if (action === 'code') {
                 this.success = result.value?.partialDelivery
@@ -6307,6 +6341,30 @@
             return result.data;
         }
 
+        async recordUberInvoice(item) {
+            if (this.readyBusyId || !item.canRecordInvoice || item.deliveryMethod !== 'uber') return;
+            const answer = await Swal.fire({
+                title: `¿Ya facturaste la orden #${item.orderNumber} en el ERP?`,
+                text: 'Registra solo una factura emitida. Al cumplirse los 30 minutos, el cliente recibirá el código y podrá pedir el Uber. Si el plazo venció, el aviso puede ser inmediato.',
+                icon: 'question', showCancelButton: true, focusCancel: true,
+                confirmButtonText: 'Sí, ya facturé', cancelButtonText: 'Cancelar',
+            });
+            if (!answer.isConfirmed) return;
+            this.readyBusyId = item.id;
+            this.pendingError = '';
+            try {
+                const result = await this.requestPickup('uber-invoice', item.id);
+                this.readyMessage = result.confirmed || result.alreadyReady ? 'Factura registrada y pedido listo para el retiro.'
+                    : 'Factura registrada. Marca el pedido listo cuando esté preparado.';
+                await this.loadPending();
+            } catch (error) {
+                this.pendingError = error.message;
+            } finally {
+                this.readyBusyId = null;
+                this.render();
+            }
+        }
+
         async markPickupReady(index) {
             const item = this.pending[index];
             if (!item?.canMarkReady || this.isPickupDateBlocked(item) || this.readyBusyId || this.pendingBusy) return;
@@ -6325,7 +6383,7 @@
                 const response = await fetch(this.apiUrl, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await this.accessToken()}` },
-                    body: JSON.stringify({ action: 'ready', orderId: item.id }),
+                    body: JSON.stringify({ action: item.deliveryMethod === 'uber' ? 'uber-ready' : 'ready', orderId: item.id }),
                     cache: 'no-store'
                 });
                 const result = await response.json().catch(() => null);

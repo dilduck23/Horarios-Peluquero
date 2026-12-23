@@ -4004,3 +4004,26 @@ nav.fixed {
 .pv-summary{padding:12px;border-radius:12px;background:#f1f5f9;font-weight:600;margin-top:12px}
 .pv-rest{color:#952445;border:1px solid #e2b7c0;background:#fff7f9;padding:8px 12px;border-radius:10px;min-height:44px;margin:12px 0 0;width:100%;font-weight:600;cursor:pointer}
 .pv-counts input,.pv-code input{box-sizing:border-box;min-width:0}
+
+.pickup-uber-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 9px;
+    border-radius: 999px;
+    background: #19191c;
+    color: white;
+    font-size: 12px;
+    font-weight: 700;
+}
+.pickup-uber-instructions {
+    display: grid;
+    gap: 5px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: #f6f5f4;
+    color: #42424a;
+    font-size: 13px;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+.pickup-uber-instructions strong { color: #9e244c; }
